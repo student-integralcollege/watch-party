@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { io } from "socket.io-client";
 import { UserButton, useAuth } from "@clerk/clerk-react";
-import YouTubePlayer from "../components/YouTubePlayer";
+import RoomSidebar from "../components/RoomSidebar";
+import RoomPlaybackPanel from "../components/RoomPlaybackPanel";
 import { SOCKET_URL } from "../utils/config";
 import { extractVideoId } from "../utils/youtube";
 
@@ -384,405 +385,48 @@ function Room({ roomId, participant, initialRoom, onLeave }) {
       {/* MAIN LAYOUT */}
       <div className="room-grid">
         {/* LEFT / CENTER: VIDEO & PLAYBACK CONTROLS */}
-        <section className="video-card">
-          {/* YouTube Player */}
-          <YouTubePlayer
-            videoId={room?.videoId}
-            command={command}
-            canControl={canControl}
-            onTimeUpdate={setCurrentTime}
-            onDurationChange={setDuration}
-          />
+        <RoomPlaybackPanel
+          room={room}
+          command={command}
+          canControl={canControl}
+          isHost={isHost}
+          isModerator={isModerator}
+          isPlaying={isPlaying}
+          currentTime={currentTime}
+          duration={duration}
+          videoUrl={videoUrl}
+          setVideoUrl={setVideoUrl}
+          setCurrentTime={setCurrentTime}
+          setDuration={setDuration}
+          setRequestSeekTime={setRequestSeekTime}
+          setRequestModalAction={setRequestModalAction}
+          onLoadVideo={handleLoadVideo}
+          onPlay={handlePlayClick}
+          onPause={handlePauseClick}
+          onSeekChange={handleSeekChange}
+          formatTime={formatTime}
+        />
 
-          {/* Video URL Input */}
-          <div className="video-input-group">
-            <input
-              type="text"
-              placeholder={
-                canControl
-                  ? "Paste YouTube video link (watch?v=, youtu.be/, shorts, embed)..."
-                  : "Suggest a YouTube video link to request approval..."
-              }
-              value={videoUrl}
-              onChange={(e) => setVideoUrl(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleLoadVideo()}
-            />
-            <button
-              className="btn-primary"
-              onClick={handleLoadVideo}
-              disabled={!videoUrl.trim()}
-            >
-              {canControl ? "Load Video" : "Request Video"}
-            </button>
-          </div>
-
-          {/* Authoritative Playback Controls */}
-          <div className="controls-panel">
-            <div className="controls-toolbar">
-              <div className="playback-buttons">
-                {canControl ? (
-                  <>
-                    <button
-                      className={`btn-ctrl ${isPlaying ? "active" : ""}`}
-                      onClick={handlePlayClick}
-                      disabled={!room?.videoId}
-                      title="Play video for everyone"
-                    >
-                      ▶ Play
-                    </button>
-                    <button
-                      className={`btn-ctrl ${!isPlaying ? "active" : ""}`}
-                      onClick={handlePauseClick}
-                      disabled={!room?.videoId}
-                      title="Pause video for everyone"
-                    >
-                      ⏸ Pause
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      className="btn-ctrl"
-                      onClick={handlePlayClick}
-                      disabled={!room?.videoId}
-                      title="Request host to play"
-                    >
-                      Request Play
-                    </button>
-                    <button
-                      className="btn-ctrl"
-                      onClick={handlePauseClick}
-                      disabled={!room?.videoId}
-                      title="Request host to pause"
-                    >
-                      Request Pause
-                    </button>
-                    <button
-                      className="btn-ctrl"
-                      onClick={() => {
-                        setRequestSeekTime(Math.floor(currentTime));
-                        setRequestModalAction("seek");
-                      }}
-                      disabled={!room?.videoId}
-                    >
-                      Request Seek
-                    </button>
-                  </>
-                )}
-              </div>
-
-              <div className="time-counter">
-                {formatTime(currentTime)} / {formatTime(duration)}
-              </div>
-            </div>
-
-            {/* Seek Bar */}
-            <div className="seek-container">
-              <input
-                type="range"
-                className="seek-slider"
-                min="0"
-                max={duration > 0 ? duration : 100}
-                step="1"
-                value={currentTime}
-                disabled={!canControl || !room?.videoId}
-                onChange={(e) => handleSeekChange(e.target.value)}
-                title={
-                  canControl
-                    ? "Seek playback"
-                    : "Participants must use 'Request Seek' to jump time"
-                }
-              />
-            </div>
-
-            {/* Role Notice Banner */}
-            <div
-              className={`role-notice-banner ${
-                isHost
-                  ? "notice-host"
-                  : isModerator
-                  ? "notice-moderator"
-                  : "notice-participant"
-              }`}
-            >
-              {isHost && (
-                <span>
-                  👑 <strong>Host:</strong> You have full playback control, member moderation, and request approval.
-                </span>
-              )}
-              {isModerator && (
-                <span>
-                  🛡️ <strong>Moderator:</strong> You can control playback and approve participant requests.
-                </span>
-              )}
-              {!canControl && (
-                <span>
-                  👀 <strong>Participant:</strong> Playback is synchronized automatically. Click request buttons above to ask for controls.
-                </span>
-              )}
-            </div>
-          </div>
-        </section>
-
-        {/* RIGHT: SIDEBAR (Participants, Requests, Chat) */}
-        <aside className="sidebar-panel">
-          {/* TAB HEADERS */}
-          <div className="sidebar-tab-header">
-            <button
-              className={`sidebar-tab-btn ${activeTab === "chat" ? "active" : ""}`}
-              onClick={() => setActiveTab("chat")}
-            >
-              💬 Chat
-            </button>
-
-            <button
-              className={`sidebar-tab-btn ${
-                activeTab === "participants" ? "active" : ""
-              }`}
-              onClick={() => setActiveTab("participants")}
-            >
-              👥 People
-              <span className="tab-badge">
-                {room?.participants?.length || 0}
-              </span>
-            </button>
-
-            <button
-              className={`sidebar-tab-btn ${
-                activeTab === "requests" ? "active" : ""
-              }`}
-              onClick={() => setActiveTab("requests")}
-            >
-              ⚡ Requests
-              {pendingRequestsCount > 0 && (
-                <span className="tab-badge badge-alert">
-                  {pendingRequestsCount}
-                </span>
-              )}
-            </button>
-          </div>
-
-          {/* TAB 1: CHAT */}
-          {activeTab === "chat" && (
-            <div className="sidebar-tab-content">
-              <div className="chat-messages">
-                {room?.messages?.map((msg) => {
-                  const isYou = msg.senderId === participant.id;
-                  const isSystem = msg.senderRole === "system";
-
-                  if (isSystem) {
-                    return (
-                      <div key={msg.id} className="chat-system">
-                        {msg.text}
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div key={msg.id} className="chat-message">
-                      <div className="chat-message-meta">
-                        <span
-                          className={`chat-sender-name ${
-                            isYou ? "is-you" : ""
-                          }`}
-                        >
-                          {msg.senderName} {isYou ? "(You)" : ""}
-                        </span>
-                        {msg.senderRole === "host" && (
-                          <span className="role-badge host">Host</span>
-                        )}
-                        {msg.senderRole === "moderator" && (
-                          <span className="role-badge moderator">Mod</span>
-                        )}
-                        <span className="chat-time">
-                          {new Date(msg.timestamp).toLocaleTimeString([], {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </span>
-                      </div>
-                      <div
-                        className={`chat-bubble ${isYou ? "bubble-you" : ""}`}
-                      >
-                        {msg.text}
-                      </div>
-                    </div>
-                  );
-                })}
-                <div ref={chatBottomRef} />
-              </div>
-
-              <form className="chat-input-form" onSubmit={handleSendMessage}>
-                <input
-                  type="text"
-                  placeholder="Type a message..."
-                  maxLength={500}
-                  value={chatInput}
-                  onChange={(e) => setChatInput(e.target.value)}
-                />
-                <button type="submit" disabled={!chatInput.trim()}>
-                  Send
-                </button>
-              </form>
-            </div>
-          )}
-
-          {/* TAB 2: PARTICIPANTS */}
-          {activeTab === "participants" && (
-            <div className="sidebar-tab-content">
-              {room?.participants?.map((person) => {
-                const isPersonYou = person.id === participant.id;
-                const isPersonHost = person.role === "host";
-                const isPersonMod = person.role === "moderator";
-
-                return (
-                  <div key={person.id} className="participant-item">
-                    <div className="participant-header">
-                      <div className="participant-info">
-                        {person.imageUrl ? (
-                          <img
-                            src={person.imageUrl}
-                            alt={person.username}
-                            className="participant-avatar-img"
-                          />
-                        ) : (
-                          <div className="participant-avatar">
-                            {person.username.charAt(0).toUpperCase()}
-                          </div>
-                        )}
-                        <div>
-                          <span className="participant-username">
-                            {person.username}
-                          </span>
-                          {isPersonYou && (
-                            <span className="participant-you">(You)</span>
-                          )}
-                        </div>
-                      </div>
-
-                      <span
-                        className={`role-badge ${
-                          isPersonHost
-                            ? "host"
-                            : isPersonMod
-                            ? "moderator"
-                            : "participant"
-                        }`}
-                      >
-                        {isPersonHost ? "👑 Host" : isPersonMod ? "🛡️ Mod" : "Viewer"}
-                      </span>
-                    </div>
-
-                    {/* Host Moderation Controls */}
-                    {isHost && !isPersonYou && (
-                      <div className="participant-actions">
-                        {!isPersonMod && (
-                          <button
-                            className="btn-sm-action"
-                            onClick={() => handlePromote(person.id)}
-                            title="Promote to Moderator"
-                          >
-                            + Make Mod
-                          </button>
-                        )}
-                        {isPersonMod && (
-                          <button
-                            className="btn-sm-action"
-                            onClick={() => handleDemote(person.id)}
-                            title="Demote to Participant"
-                          >
-                            - Demote
-                          </button>
-                        )}
-                        <button
-                          className="btn-sm-action"
-                          onClick={() => handleTransferHost(person.id, person.username)}
-                          title="Transfer room ownership"
-                        >
-                          Transfer Host
-                        </button>
-                        <button
-                          className="btn-sm-action btn-sm-danger"
-                          onClick={() => handleKick(person.id, person.username)}
-                          title="Remove user from room"
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {/* TAB 3: APPROVAL REQUESTS */}
-          {activeTab === "requests" && (
-            <div className="sidebar-tab-content">
-              {room?.requests && room.requests.length > 0 ? (
-                room.requests.map((req) => (
-                  <div key={req.id} className="request-item">
-                    <div className="request-item-header">
-                      <span className="request-action-name">
-                        {req.action.replace("_", " ")}
-                      </span>
-                      <span className="request-timestamp">
-                        {new Date(req.createdAt).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </span>
-                    </div>
-
-                    <div className="request-details">
-                      <strong>{req.username}</strong> requested to{" "}
-                      <strong>{req.action.replace("_", " ")}</strong>
-                      {req.currentTime !== null &&
-                        ` at ${formatTime(req.currentTime)}`}
-                      {req.videoId && ` (Video: ${req.videoId})`}
-                    </div>
-
-                    {/* Host/Moderator can Approve or Reject */}
-                    {canControl && (
-                      <div className="request-actions-row">
-                        <button
-                          className="btn-approve"
-                          onClick={() => handleApproveRequest(req.id)}
-                        >
-                          ✓ Approve
-                        </button>
-                        <button
-                          className="btn-reject"
-                          onClick={() => handleRejectRequest(req.id)}
-                        >
-                          ✕ Reject
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))
-              ) : (
-                <div
-                  style={{
-                    textAlign: "center",
-                    color: "#94a3b8",
-                    padding: "36px 16px",
-                    fontSize: "14px",
-                  }}
-                >
-                  <p style={{ fontSize: "28px", margin: "0 0 10px" }}>⚡</p>
-                  <p style={{ fontWeight: 600, color: "#cbd5e1" }}>
-                    No pending requests
-                  </p>
-                  <p style={{ fontSize: "13px" }}>
-                    When participants request to play, pause, seek, or change
-                    videos, their requests will appear here for approval.
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
-        </aside>
+        <RoomSidebar
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          room={room}
+          participant={participant}
+          isHost={isHost}
+          canControl={canControl}
+          pendingRequestsCount={pendingRequestsCount}
+          chatBottomRef={chatBottomRef}
+          chatInput={chatInput}
+          setChatInput={setChatInput}
+          onSendMessage={handleSendMessage}
+          onPromote={handlePromote}
+          onDemote={handleDemote}
+          onTransferHost={handleTransferHost}
+          onKick={handleKick}
+          onApproveRequest={handleApproveRequest}
+          onRejectRequest={handleRejectRequest}
+          formatTime={formatTime}
+        />
       </div>
 
       {/* PARTICIPANT SEEK MODAL */}

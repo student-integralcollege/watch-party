@@ -12,7 +12,10 @@ function YouTubePlayer({
   const [isReady, setIsReady] = useState(false);
   const [playerError, setPlayerError] = useState(null);
   const commandRef = useRef(command);
-  commandRef.current = command;
+
+  useEffect(() => {
+    commandRef.current = command;
+  }, [command]);
 
   const opts = {
     width: "100%",
@@ -72,8 +75,8 @@ function YouTubePlayer({
       if (dur && onDurationChange) {
         onDurationChange(dur);
       }
-    } catch (e) {
-      console.warn("Failed to get video duration:", e);
+    } catch {
+      console.warn("Failed to get video duration.");
     }
 
     // Apply any pending or current command
@@ -135,19 +138,13 @@ function YouTubePlayer({
             player.seekTo(expectedTime, true);
           }
         }
-      } catch (err) {
+      } catch {
         // Player buffering or unmounting
       }
     }, 500);
 
     return () => clearInterval(interval);
   }, [isReady, command, onTimeUpdate, onDurationChange]);
-
-  // Reset error when videoId changes
-  useEffect(() => {
-    setPlayerError(null);
-    setIsReady(false);
-  }, [videoId]);
 
   return (
     <div

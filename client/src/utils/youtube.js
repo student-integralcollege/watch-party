@@ -11,12 +11,12 @@ export function extractVideoId(input) {
     if (text.includes("%")) {
       text = decodeURIComponent(text);
     }
-  } catch (e) {
+  } catch {
     // Ignore decode error if malformed %
   }
 
   // 3. Strip surrounding quotes, punctuation, brackets, and markdown formatting
-  text = text.replace(/^["'“”‘’`<\[(\s]+|["'“”‘’`>\])\s.,;!?]+$/g, "").trim();
+  text = text.replace(/^["'“”‘’`<[(\s]+|["'“”‘’`>\])\s.,;!?]+$/g, "").trim();
 
   // 4. Direct 11-character YouTube video ID
   if (/^[a-zA-Z0-9_-]{11}$/.test(text)) {
@@ -73,7 +73,7 @@ export function extractVideoId(input) {
         return { valid: true, videoId: cleanSeg };
       }
     }
-  } catch (err) {
+  } catch {
     // Fall through
   }
 

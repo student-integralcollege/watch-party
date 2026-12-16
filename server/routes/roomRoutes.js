@@ -1,0 +1,160 @@
+import { randomUUID } from "crypto";
+
+export function registerRoomRoutes(app, {
+  io,
+  Room,
+  requireClerkAuth,
+  getClerkUserProfile,
+  getSanitizedRoom,
+}) {
+  // ─── REST: Health Check ───────────────────────────────────────────────────────
+
+  app.get("/", async (req, res, next) => {
+    try {
+      const count = await Room.countDocuments();
+      res.json({ status: "ok", service: "WatchParty Backend", roomsCount: count });
+    } catch (err) { next(err); }
+  });
+
+  // ─── REST: CREATE ROOM ────────────────────────────────────────────────────────
+
+  // Express 5 automatically forwards async errors — no try/catch needed.
+  app.post("/api/rooms", requireClerkAuth, async (req, res) => {
+    const userId = req.clerkUserId;
+    const requestedUsername = req.body.username?.trim();
+    const profile = await getClerkUserProfile(userId, requestedUsername);
+    const username = profile.username;
+
+    if (!username) {
+      return res.status(400).json({ success: false, message: "Username is required" });
+    }
+
+    let roomId;
+    do {
+      roomId = randomUUID().replace(/-/g, "").slice(0, 8).toLowerCase();
+    } while (await Room.exists({ roomId }));
+
+    const host = {
+      id: userId,
+      clerkUserId: userId,
+      username,
+      imageUrl: profile.imageUrl,
+      role: "host",
+      socketId: null,
+      connected: false,
+      joinedAt: Date.now(),
+    };
+
+    const room = new Room({
+      roomId,
+      hostId: host.id,
+      participants: [host],
+      kickedParticipantIds: [],
+      playback: {
+        videoId: "",
+        playbackState: "paused",
+        currentTime: 0,
+        lastUpdated: Date.now(),
+      },
+      requests: [],
+      messages: [
+        {
+          id: randomUUID(),
+          senderId: "system",
+          senderName: "System",
+          senderRole: "system",
+          text: `Room created by ${username}. Welcome to WatchParty!`,
+          timestamp: Date.now(),
+        },
+      ],
+    });
+
+    await room.save();
+    console.log(`[Room Created] Room ID: ${roomId} by ${username}`);
+
+    res.status(201).json({
+      success: true,
+      room: getSanitizedRoom(room),
+      participant: host,
+    });
+  });
+
+  // ─── REST: JOIN ROOM ──────────────────────────────────────────────────────────
+
+  app.post("/api/rooms/:roomId/join", requireClerkAuth, async (req, res) => {
+    const userId = req.clerkUserId;
+    const roomId = req.params.roomId?.toLowerCase().trim();
+    const requestedUsername = req.body.username?.trim();
+    const profile = await getClerkUserProfile(userId, requestedUsername);
+    const username = profile.username;
+
+    if (!username) {
+      return res.status(400).json({ success: false, message: "Username is required" });
+    }
+
+    const room = await Room.findOne({ roomId });
+    if (!room) {
+      return res.status(404).json({
+        success: false,
+        message: "Room not found. Please check the code and try again.",
+      });
+    }
+
+    if (room.kickedParticipantIds.includes(userId)) {
+      return res.status(403).json({
+        success: false,
+        message: "You have been removed from this room by the host.",
+      });
+    }
+
+    let participant = room.participants.find(
+      (p) => p.id === userId || p.clerkUserId === userId
+    );
+    if (participant) {
+      participant.username = username;
+      if (profile.imageUrl) participant.imageUrl = profile.imageUrl;
+    }
+
+    if (!participant) {
+      participant = {
+        id: userId,
+        clerkUserId: userId,
+        username,
+        imageUrl: profile.imageUrl,
+        role: room.participants.length === 0 ? "host" : "participant",
+        socketId: null,
+        connected: false,
+        joinedAt: Date.now(),
+      };
+      room.participants.push(participant);
+      console.log(`[Join Room] ${username} joined room ${roomId}`);
+
+      const systemMsg = {
+        id: randomUUID(),
+        senderId: "system",
+        senderName: "System",
+        senderRole: "system",
+        text: `${username} joined the party.`,
+        timestamp: Date.now(),
+      };
+      room.messages.push(systemMsg);
+      io.to(roomId).emit("new_message", systemMsg);
+    }
+
+    room.lastActivityAt = new Date();
+    await room.save();
+
+    res.status(200).json({ success: true, room: getSanitizedRoom(room), participant });
+  });
+
+  // ─── REST: GET ROOM INFO ──────────────────────────────────────────────────────
+
+  app.get("/api/rooms/:roomId", requireClerkAuth, async (req, res) => {
+    const roomId = req.params.roomId?.toLowerCase().trim();
+    const room = await Room.findOne({ roomId });
+    if (!room) {
+      return res.status(404).json({ success: false, message: "Room not found" });
+    }
+    res.json({ success: true, room: getSanitizedRoom(room) });
+  });
+}
