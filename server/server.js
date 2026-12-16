@@ -14,20 +14,37 @@ const app = express();
 const httpServer = createServer(app);
 
 const PORT = process.env.PORT || 5000;
-const allowedOrigins = process.env.CLIENT_ORIGIN
-  ? process.env.CLIENT_ORIGIN.split(",").map((o) => o.trim())
-  : [
-      "http://localhost:5173",
-      "http://127.0.0.1:5173",
-      "http://localhost:3000",
-      "http://127.0.0.1:3000",
-    ];
+const defaultAllowedOrigins = [
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+  "https://watch-party-nine-pied.vercel.app",
+];
+
+function normalizeOrigin(origin) {
+  return typeof origin === "string" ? origin.trim().replace(/\/+$/, "") : "";
+}
+
+const envAllowedOrigins = process.env.CLIENT_ORIGIN
+  ? process.env.CLIENT_ORIGIN.split(",")
+      .map((o) => normalizeOrigin(o))
+      .filter(Boolean)
+  : [];
+
+const allowedOrigins = Array.from(
+  new Set([...defaultAllowedOrigins, ...envAllowedOrigins])
+);
+
+function isOriginAllowed(origin) {
+  if (!origin) return true;
+  return allowedOrigins.includes(normalizeOrigin(origin));
+}
 
 const io = new Server(httpServer, {
   cors: {
     origin: (origin, callback) => {
-      if (!origin) return callback(null, true);
-      if (allowedOrigins.includes(origin)) {
+      if (isOriginAllowed(origin)) {
         return callback(null, true);
       }
       return callback(new Error("Origin is not allowed by CORS"));
@@ -37,16 +54,34 @@ const io = new Server(httpServer, {
   },
 });
 
-app.use(
-  cors({
-    origin: allowedOrigins,
-    methods: ["GET", "POST", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization"],
-    credentials: true,
-  })
-);
+const corsOptions = {
+  origin: (origin, callback) => {
+    if (isOriginAllowed(origin)) {
+      return callback(null, true);
+    }
+    return callback(null, false);
+  },
+  methods: ["GET", "POST", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization"],
+  credentials: true,
+};
+
+app.use(cors(corsOptions));
 app.use(express.json());
-app.use(clerkMiddleware());
+
+function hasConfiguredClerkKey() {
+  const key = process.env.CLERK_SECRET_KEY;
+  return Boolean(key && !key.includes("replace_with_your") && !key.includes("..."));
+}
+
+function hasConfiguredPublishableKey() {
+  const key = process.env.CLERK_PUBLISHABLE_KEY;
+  return Boolean(key && !key.includes("replace_with_your") && !key.includes("..."));
+}
+
+if (hasConfiguredClerkKey() && hasConfiguredPublishableKey()) {
+  app.use("/api", clerkMiddleware());
+}
 
 // Reuse the MongoDB connection in warm Vercel Function instances and connect
 // before serving either an API request or a Socket.IO session.
@@ -59,12 +94,7 @@ app.use(async (req, res, next) => {
   }
 });
 
-function hasConfiguredClerkKey() {
-  const key = process.env.CLERK_SECRET_KEY;
-  return Boolean(key && !key.includes("replace_with_your") && !key.includes("..."));
-}
-
-function requireClerkAuth(req, res, next) {
+async function requireClerkAuth(req, res, next) {
   if (!hasConfiguredClerkKey()) {
     return res.status(500).json({
       success: false,
@@ -72,16 +102,44 @@ function requireClerkAuth(req, res, next) {
     });
   }
 
-  const auth = getAuth(req);
-  if (!auth?.userId) {
+  if (hasConfiguredPublishableKey()) {
+    const auth = getAuth(req);
+    if (auth?.userId) {
+      req.clerkUserId = auth.userId;
+      return next();
+    }
+  }
+
+  const authHeader = req.headers.authorization || "";
+  const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+  const token = bearerMatch?.[1]?.trim();
+
+  if (!token) {
     return res.status(401).json({
       success: false,
       message: "Authentication required. Please sign in.",
     });
   }
 
-  req.clerkUserId = auth.userId;
-  next();
+  try {
+    const payload = await verifyToken(token, {
+      secretKey: process.env.CLERK_SECRET_KEY,
+    });
+    if (!payload?.sub) {
+      return res.status(401).json({
+        success: false,
+        message: "Authentication required. Please sign in.",
+      });
+    }
+
+    req.clerkUserId = payload.sub;
+    next();
+  } catch {
+    return res.status(401).json({
+      success: false,
+      message: "Authentication required. Invalid or expired session.",
+    });
+  }
 }
 
 async function getClerkUserProfile(userId, fallbackUsername) {
