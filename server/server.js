@@ -73,7 +73,6 @@ app.use(express.json());
 
 const { requireClerkAuth, getClerkUserProfile } = registerClerkAuth(app, io, { connectDB });
 
-// Keep one MongoDB connection available for HTTP and Socket.IO requests.
 app.use(async (req, res, next) => {
   try {
     await connectDB();
@@ -83,34 +82,11 @@ app.use(async (req, res, next) => {
   }
 });
 
-const {
-  getCurrentPlaybackTime,
-  getSanitizedRoom,
-  broadcastRoom,
-  handleHostDeparture,
-  removeParticipantFromRoom,
-} = createRoomHelpers({ Room, io });
+const { getCurrentPlaybackTime, getSanitizedRoom, broadcastRoom, handleHostDeparture, removeParticipantFromRoom } = createRoomHelpers({ Room, io });
 
-registerRoomRoutes(app, {
-  io,
-  Room,
-  requireClerkAuth,
-  getClerkUserProfile,
-  getSanitizedRoom,
-});
-registerRoomSocketHandlers(io, {
-  Room,
-  getCurrentPlaybackTime,
-  getSanitizedRoom,
-  broadcastRoom,
-  handleHostDeparture,
-  removeParticipantFromRoom,
-});
+registerRoomRoutes(app, { io, Room, requireClerkAuth, getClerkUserProfile, getSanitizedRoom, connectDB });
+registerRoomSocketHandlers(io, { Room, getCurrentPlaybackTime, getSanitizedRoom, broadcastRoom, handleHostDeparture, removeParticipantFromRoom });
 
-// ─── Global JSON Error Handler ────────────────────────────────────────────────
-// 4-param signature required by Express to identify this as an error handler.
-// Returns JSON so the client never sees an HTML 500 page.
-// eslint-disable-next-line no-unused-vars
 
 app.use(function (err, req, res, next) {
   console.error("[Server Error]", err.message || err);
