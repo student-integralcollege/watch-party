@@ -59,7 +59,7 @@ function ParticipantTile({ participant, cameraTracks }) {
   );
 }
 
-function LiveCallControls({ onLeaveCall, onReconnect, connectionError }) {
+function LiveCallControls({ onReconnect, connectionError }) {
   const participants = useParticipants();
   const { isCameraEnabled, isMicrophoneEnabled } = useLocalParticipant();
   const cameraTracks = useTracks([
@@ -109,7 +109,7 @@ function LiveCallControls({ onLeaveCall, onReconnect, connectionError }) {
           ))}
         </div>
       ) : (
-        <div className="call-empty-state">Waiting for others to join the call.</div>
+        <div className="call-empty-state">Waiting for others to join this room.</div>
       )}
 
       <div className="call-controls">
@@ -138,31 +138,25 @@ function LiveCallControls({ onLeaveCall, onReconnect, connectionError }) {
             Reconnect
           </button>
         )}
-        <button className="call-control-button call-leave-button" onClick={onLeaveCall}>
-          Leave call
-        </button>
       </div>
     </>
   );
 }
 
 function LiveCallPanel({ roomId, getToken }) {
-  const [shouldJoin, setShouldJoin] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const [credentials, setCredentials] = useState(null);
   const [tokenError, setTokenError] = useState("");
   const [connectionError, setConnectionError] = useState("");
 
   useEffect(() => {
-    if (!shouldJoin) return undefined;
-
     const controller = new AbortController();
     let isCurrentRequest = true;
 
-    async function requestCallToken() {
+    async function requestRoomToken() {
       try {
         const authToken = await getToken();
-        if (!authToken) throw new Error("Your session expired. Sign in again to join the call.");
+        if (!authToken) throw new Error("Your session expired. Sign in again to connect room media.");
 
         const response = await fetch(
           `${BACKEND_URL}/api/rooms/${encodeURIComponent(roomId)}/livekit-token`,
@@ -176,75 +170,63 @@ function LiveCallPanel({ roomId, getToken }) {
         if (!response.ok) {
           const message = result.message || (response.status === 404
             ? "The backend does not have the LiveKit token route yet. Redeploy the server project, then try again."
-            : "Could not join the voice and video call.");
+            : "Could not connect room audio and video.");
           throw new Error(message);
         }
         if (!result.token || !result.serverUrl) {
-          throw new Error("The call service returned an incomplete connection response.");
+          throw new Error("The room media service returned an incomplete connection response.");
         }
 
         if (isCurrentRequest) setCredentials(result);
       } catch (error) {
         if (error.name !== "AbortError" && isCurrentRequest) {
-          setTokenError(error.message || "The voice and video call is unavailable.");
+          setTokenError(error.message || "Room audio and video are unavailable.");
         }
       }
     }
 
-    requestCallToken();
+    requestRoomToken();
     return () => {
       isCurrentRequest = false;
       controller.abort();
     };
-  }, [roomId, getToken, shouldJoin, attempt]);
+  }, [roomId, getToken, attempt]);
 
-  function leaveCall() {
-    setShouldJoin(false);
-    setCredentials(null);
-    setTokenError("");
-    setConnectionError("");
-  }
-
-  function reconnectCall() {
+  function reconnectRoomMedia() {
     setTokenError("");
     setConnectionError("");
     setCredentials(null);
     setAttempt((current) => current + 1);
-    setShouldJoin(true);
   }
 
   return (
-    <section className="live-call-card" aria-label="Voice and video call">
+    <section className="live-call-card" aria-label="Room audio and video">
       <div className="live-call-heading">
         <div>
-          <h2>Party call</h2>
-          <p>Talk while you watch. Your camera and microphone start off.</p>
+          <h2>Room audio &amp; video</h2>
+          <p>Connected with everyone in this room. Camera and microphone start off.</p>
         </div>
-        {!shouldJoin && <span className="call-connection-state">Call left</span>}
       </div>
 
-      {!shouldJoin ? (
-        <button className="call-control-button" onClick={reconnectCall}>Rejoin call</button>
-      ) : tokenError ? (
+      {tokenError ? (
         <div className="call-error-panel" role="alert">
           <p>{tokenError}</p>
-          <button className="call-control-button" onClick={reconnectCall}>Try again</button>
+          <button className="call-control-button" onClick={reconnectRoomMedia}>Try again</button>
         </div>
       ) : credentials ? (
         <LiveKitRoom
           key={`${roomId}-${attempt}`}
           serverUrl={credentials.serverUrl}
           token={credentials.token}
-          connect={shouldJoin}
+          connect={true}
           audio={false}
           video={false}
           options={liveKitRoomOptions}
-          onError={(error) => setConnectionError(error.message || "The call connection failed.")}
+          onError={(error) => setConnectionError(error.message || "The room media connection failed.")}
           onMediaDeviceFailure={(failure) => setConnectionError(getMediaErrorMessage(failure))}
         >
           <LiveCallControls
-            onLeaveCall={leaveCall}
-            onReconnect={reconnectCall}
+            onReconnect={reconnectRoomMedia}
             connectionError={connectionError}
           />
         </LiveKitRoom>

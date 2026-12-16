@@ -410,7 +410,7 @@ function Room({ roomId, participant, initialRoom, onLeave }) {
             formatTime={formatTime}
           />
           <Suspense fallback={<div className="live-call-card call-empty-state">Loading call controls…</div>}>
-            <LiveCallPanel roomId={roomId} getToken={getToken} />
+            <LiveCallPanel key={roomId} roomId={roomId} getToken={getToken} />
           </Suspense>
         </div>
 
