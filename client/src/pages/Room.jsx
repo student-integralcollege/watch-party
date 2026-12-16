@@ -57,7 +57,8 @@ function Room({ roomId, participant, initialRoom, onLeave }) {
       },
       reconnectionAttempts: 15,
       reconnectionDelay: 1000,
-      transports: ["polling", "websocket"],
+      // Avoid polling sessions across Vercel Function instances; connect directly.
+      transports: ["websocket"],
     });
     socketRef.current = socket;
 

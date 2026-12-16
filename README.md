@@ -196,8 +196,9 @@ npm test
 3. Leave the Vercel build and output settings at their detected defaults; Vercel imports `server/index.js` as the Function entrypoint. Do not set a `node server.js` start command on Vercel.
 4. Add these environment variables to each Vercel environment you deploy:
    - `MONGODB_URI`: your MongoDB connection string
-   - `CLIENT_ORIGIN`: `https://watch-party-nine-pied.vercel.app`
-5. Redeploy after changing environment variables.
+   - `CLIENT_ORIGIN`: `https://watch-party-b95g.vercel.app` (add any other frontend deployment origins as comma-separated values)
+5. Ensure Fluid Compute is enabled for the backend project. The browser connects to Socket.IO with WebSocket transport directly, which avoids polling session IDs being routed between separate Function instances.
+6. Redeploy after changing environment variables.
 
 For a traditional long-running Node host such as Render or Railway, use `npm install` and `npm start` from the `server` directory instead.
 

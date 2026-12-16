@@ -21,6 +21,7 @@ const defaultAllowedOrigins = [
   "http://127.0.0.1:5173",
   "http://localhost:3000",
   "http://127.0.0.1:3000",
+  "https://watch-party-b95g.vercel.app",
   "https://watch-party-nine-pied.vercel.app",
 ];
 
