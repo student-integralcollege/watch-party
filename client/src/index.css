@@ -1029,3 +1029,216 @@ body {
     opacity: 1;
   }
 }
+
+/* LiveKit voice and video call */
+.room-main-column {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.live-call-card {
+  padding: 18px;
+  background: #141420;
+  border: 1px solid #252538;
+  border-radius: 16px;
+}
+
+.live-call-heading,
+.live-call-toolbar,
+.call-controls,
+.call-participant-meta,
+.call-media-status {
+  display: flex;
+  align-items: center;
+}
+
+.live-call-heading,
+.live-call-toolbar {
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.live-call-heading h2 {
+  color: #f1f5f9;
+  font-size: 17px;
+}
+
+.live-call-heading p {
+  margin-top: 3px;
+  color: #94a3b8;
+  font-size: 13px;
+}
+
+.live-call-toolbar {
+  margin: 16px 0 12px;
+  color: #cbd5e1;
+  font-size: 13px;
+}
+
+.call-connection-state {
+  padding: 4px 9px;
+  border: 1px solid #383852;
+  border-radius: 999px;
+  color: #cbd5e1;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.call-connection-state.is-connected {
+  border-color: rgba(34, 197, 94, 0.35);
+  color: #86efac;
+}
+
+.call-participant-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+}
+
+.call-participant-tile {
+  min-width: 0;
+  overflow: hidden;
+  background: #10101a;
+  border: 1px solid #292938;
+  border-radius: 12px;
+}
+
+.call-participant-tile.is-speaking {
+  border-color: #8b5cf6;
+  box-shadow: 0 0 0 1px rgba(139, 92, 246, 0.35);
+}
+
+.call-video-frame {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: #08080e;
+}
+
+.call-video-frame video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.call-camera-placeholder {
+  display: flex;
+  height: 100%;
+  min-height: 100px;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 6px;
+  color: #94a3b8;
+  font-size: 12px;
+}
+
+.call-camera-placeholder span {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border-radius: 50%;
+  background: #28233b;
+  color: #c4b5fd;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.call-speaking-badge {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: rgba(109, 40, 217, 0.9);
+  color: white;
+  font-size: 11px;
+}
+
+.call-participant-meta {
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px;
+  color: #e2e8f0;
+  font-size: 12px;
+}
+
+.call-participant-meta strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.call-media-status {
+  gap: 7px;
+  color: #94a3b8;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.call-controls {
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 9px;
+  margin-top: 14px;
+}
+
+.call-control-button {
+  padding: 8px 12px;
+  border: 1px solid #39394f;
+  border-radius: 9px;
+  background: #222233;
+  color: #e2e8f0;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+
+.call-control-button:hover {
+  border-color: #7c3aed;
+}
+
+.call-leave-button {
+  border-color: rgba(239, 68, 68, 0.4);
+  background: #2a171b;
+  color: #fca5a5;
+}
+
+.call-empty-state,
+.call-error-panel {
+  padding: 18px 12px;
+  color: #94a3b8;
+  text-align: center;
+  font-size: 13px;
+}
+
+.call-error-panel p,
+.call-error-message {
+  margin-bottom: 10px;
+  color: #fca5a5;
+  font-size: 13px;
+}
+
+.call-error-panel .call-control-button {
+  margin-top: 6px;
+}
+
+@media (max-width: 480px) {
+  .live-call-card {
+    padding: 14px;
+  }
+
+  .call-participant-grid {
+    grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  }
+
+  .call-participant-meta {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { io } from "socket.io-client";
 import { UserButton, useAuth } from "@clerk/clerk-react";
 import RoomSidebar from "../components/RoomSidebar";
 import RoomPlaybackPanel from "../components/RoomPlaybackPanel";
 import { SOCKET_URL } from "../utils/config";
 import { extractVideoId } from "../utils/youtube";
+
+const LiveCallPanel = lazy(() => import("../components/LiveCallPanel"));
 
 function Room({ roomId, participant, initialRoom, onLeave }) {
   const { isLoaded, isSignedIn, getToken } = useAuth();
@@ -385,28 +387,32 @@ function Room({ roomId, participant, initialRoom, onLeave }) {
 
       {/* MAIN LAYOUT */}
       <div className="room-grid">
-        {/* LEFT / CENTER: VIDEO & PLAYBACK CONTROLS */}
-        <RoomPlaybackPanel
-          room={room}
-          command={command}
-          canControl={canControl}
-          isHost={isHost}
-          isModerator={isModerator}
-          isPlaying={isPlaying}
-          currentTime={currentTime}
-          duration={duration}
-          videoUrl={videoUrl}
-          setVideoUrl={setVideoUrl}
-          setCurrentTime={setCurrentTime}
-          setDuration={setDuration}
-          setRequestSeekTime={setRequestSeekTime}
-          setRequestModalAction={setRequestModalAction}
-          onLoadVideo={handleLoadVideo}
-          onPlay={handlePlayClick}
-          onPause={handlePauseClick}
-          onSeekChange={handleSeekChange}
-          formatTime={formatTime}
-        />
+        <div className="room-main-column">
+          <RoomPlaybackPanel
+            room={room}
+            command={command}
+            canControl={canControl}
+            isHost={isHost}
+            isModerator={isModerator}
+            isPlaying={isPlaying}
+            currentTime={currentTime}
+            duration={duration}
+            videoUrl={videoUrl}
+            setVideoUrl={setVideoUrl}
+            setCurrentTime={setCurrentTime}
+            setDuration={setDuration}
+            setRequestSeekTime={setRequestSeekTime}
+            setRequestModalAction={setRequestModalAction}
+            onLoadVideo={handleLoadVideo}
+            onPlay={handlePlayClick}
+            onPause={handlePauseClick}
+            onSeekChange={handleSeekChange}
+            formatTime={formatTime}
+          />
+          <Suspense fallback={<div className="live-call-card call-empty-state">Loading call controls…</div>}>
+            <LiveCallPanel roomId={roomId} getToken={getToken} />
+          </Suspense>
+        </div>
 
         <RoomSidebar
           activeTab={activeTab}

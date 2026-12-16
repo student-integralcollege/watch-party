@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { ClerkProvider } from "@clerk/clerk-react";
+import "@livekit/components-styles";
 import "./index.css";
 import App from "./App.jsx";
 

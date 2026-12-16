@@ -136,6 +136,11 @@ npm run dev
 | `MONGODB_URI` | (required) | MongoDB connection string for room data |
 | `PORT` | `5000` | Port for the Express and Socket.IO server |
 | `CLIENT_ORIGIN` | Local Vite origins | Comma-separated frontend origins allowed by HTTP and Socket.IO CORS |
+| `LIVEKIT_API_KEY` | (required for calls) | LiveKit server API key; never expose this to the browser |
+| `LIVEKIT_API_SECRET` | (required for calls) | LiveKit server API secret; never expose this to the browser |
+| `LIVEKIT_URL` | (required for calls) | LiveKit WebSocket server URL, such as `wss://your-project.livekit.cloud` |
+
+Voice and video calls use the authenticated `POST /api/rooms/:roomId/livekit-token` endpoint. It only issues a short-lived token to an existing, non-kicked room participant. Add the three LiveKit variables to `server/.env` for local development and to the backend deployment environment. No LiveKit credentials are required in the frontend.
 
 ### Frontend (`client/.env`)
 | Variable | Default | Description |
@@ -177,6 +182,8 @@ npm test
 8. In Bob's window, click **Request Play** or **Request Seek**; observe the badge and approval card in Alice's **Requests** tab.
 9. Click **Approve** in Alice's tab; verify that Bob receives a notification and the video executes the action.
 10. In Alice's **People** tab, click **Make Mod** on Bob; verify Bob can now directly control playback.
+11. In both windows, use the **Party call** microphone and camera buttons. Confirm each participant's tile, mute/camera status, and speaking indicator update in the other window.
+12. Click **Leave call** in one window. Confirm the video party and chat remain connected, then use **Rejoin call** to reconnect.
 
 ---
 
@@ -196,7 +203,8 @@ npm test
 3. Leave the Vercel build and output settings at their detected defaults; Vercel imports `server/index.js` as the Function entrypoint. Do not set a `node server.js` start command on Vercel.
 4. Add these environment variables to each Vercel environment you deploy:
    - `MONGODB_URI`: your MongoDB connection string
-   - `CLIENT_ORIGIN`: `https://watch-party-b95g.vercel.app` (add any other frontend deployment origins as comma-separated values)
+   - `CLIENT_ORIGIN`: `https://watch-party-nine-pied.vercel.app` (use the actual frontend origin; add other frontend deployment origins as comma-separated values)
+   - `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, and `LIVEKIT_URL`: credentials and WebSocket URL from your LiveKit project
 5. Ensure Fluid Compute is enabled for the backend project. The browser connects to Socket.IO with WebSocket transport directly, which avoids polling session IDs being routed between separate Function instances.
 6. Redeploy after changing environment variables.
 

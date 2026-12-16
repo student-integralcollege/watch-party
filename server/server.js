@@ -9,6 +9,7 @@ import { connectDB } from "./db.js";
 import { Room } from "./models/Room.js";
 import { registerClerkAuth } from "./middleware/clerkAuth.js";
 import { createRoomHelpers } from "./services/roomHelpers.js";
+import { createLiveKitAccess, isLiveKitConfigured } from "./services/liveKitService.js";
 import { registerRoomRoutes } from "./routes/roomRoutes.js";
 import { registerRoomSocketHandlers } from "./socket/registerRoomSocketHandlers.js";
 
@@ -85,7 +86,15 @@ app.use(async (req, res, next) => {
 
 const { getCurrentPlaybackTime, getSanitizedRoom, broadcastRoom, handleHostDeparture, removeParticipantFromRoom } = createRoomHelpers({ Room, io });
 
-registerRoomRoutes(app, { io, Room, requireClerkAuth, getClerkUserProfile, getSanitizedRoom, connectDB });
+registerRoomRoutes(app, {
+  io,
+  Room,
+  requireClerkAuth,
+  getClerkUserProfile,
+  getSanitizedRoom,
+  isLiveKitConfigured,
+  createLiveKitAccess,
+});
 registerRoomSocketHandlers(io, { Room, getCurrentPlaybackTime, getSanitizedRoom, broadcastRoom, handleHostDeparture, removeParticipantFromRoom });
 
 

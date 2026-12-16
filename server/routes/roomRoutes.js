@@ -6,6 +6,8 @@ export function registerRoomRoutes(app, {
   requireClerkAuth,
   getClerkUserProfile,
   getSanitizedRoom,
+  isLiveKitConfigured,
+  createLiveKitAccess,
 }) {
   // ─── REST: Health Check ───────────────────────────────────────────────────────
 
@@ -156,5 +158,42 @@ export function registerRoomRoutes(app, {
       return res.status(404).json({ success: false, message: "Room not found" });
     }
     res.json({ success: true, room: getSanitizedRoom(room) });
+  });
+
+  app.post("/api/rooms/:roomId/livekit-token", requireClerkAuth, async (req, res) => {
+    const roomId = req.params.roomId?.trim().toLowerCase();
+    if (!/^[a-z0-9_-]{8}$/.test(roomId || "")) {
+      return res.status(400).json({ success: false, message: "Invalid room code." });
+    }
+
+    const userId = req.clerkUserId;
+    const room = await Room.findOne({ roomId });
+    if (!room) {
+      return res.status(404).json({ success: false, message: "Room not found." });
+    }
+
+    if (room.kickedParticipantIds.includes(userId)) {
+      return res.status(403).json({ success: false, message: "You have been removed from this room." });
+    }
+
+    const participant = room.participants.find(
+      (member) => member.id === userId || member.clerkUserId === userId
+    );
+    if (!participant) {
+      return res.status(403).json({ success: false, message: "Join this watch party before entering its call." });
+    }
+
+    if (!isLiveKitConfigured()) {
+      return res.status(503).json({
+        success: false,
+        message: "Voice and video calling is not configured yet.",
+      });
+    }
+
+    const callAccess = await createLiveKitAccess({
+      roomName: room.roomId,
+      participantName: participant.username,
+    });
+    res.json({ success: true, ...callAccess });
   });
 }
