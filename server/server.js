@@ -4,6 +4,7 @@ import { createServer } from "http";
 import { Server } from "socket.io";
 import { randomUUID } from "crypto";
 import { pathToFileURL } from "url";
+import { clerkMiddleware, clerkClient, getAuth, verifyToken } from "@clerk/express";
 import "dotenv/config";
 
 import { connectDB } from "./db.js";
@@ -36,8 +37,16 @@ const io = new Server(httpServer, {
   },
 });
 
-app.use(cors({ origin: allowedOrigins, credentials: true }));
+app.use(
+  cors({
+    origin: allowedOrigins,
+    methods: ["GET", "POST", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+    credentials: true,
+  })
+);
 app.use(express.json());
+app.use(clerkMiddleware());
 
 // Reuse the MongoDB connection in warm Vercel Function instances and connect
 // before serving either an API request or a Socket.IO session.
@@ -50,8 +59,77 @@ app.use(async (req, res, next) => {
   }
 });
 
-io.use((socket, next) => {
-  connectDB().then(() => next()).catch(next);
+function hasConfiguredClerkKey() {
+  const key = process.env.CLERK_SECRET_KEY;
+  return Boolean(key && !key.includes("replace_with_your") && !key.includes("..."));
+}
+
+function requireClerkAuth(req, res, next) {
+  if (!hasConfiguredClerkKey()) {
+    return res.status(500).json({
+      success: false,
+      message: "Server misconfigured: add your CLERK_SECRET_KEY to server/.env.",
+    });
+  }
+
+  const auth = getAuth(req);
+  if (!auth?.userId) {
+    return res.status(401).json({
+      success: false,
+      message: "Authentication required. Please sign in.",
+    });
+  }
+
+  req.clerkUserId = auth.userId;
+  next();
+}
+
+async function getClerkUserProfile(userId, fallbackUsername) {
+  try {
+    const user = await clerkClient.users.getUser(userId);
+    const derivedName =
+      user.fullName ||
+      user.username ||
+      user.firstName ||
+      user.emailAddresses?.[0]?.emailAddress?.split("@")[0] ||
+      "User";
+    return {
+      username: fallbackUsername || derivedName,
+      imageUrl: user.imageUrl || "",
+    };
+  } catch {
+    return {
+      username: fallbackUsername || "User",
+      imageUrl: "",
+    };
+  }
+}
+
+io.use(async (socket, next) => {
+  try {
+    await connectDB();
+    if (!hasConfiguredClerkKey()) {
+      return next(new Error("Server misconfigured: missing CLERK_SECRET_KEY"));
+    }
+
+    const token = socket.handshake.auth?.token;
+    if (!token) {
+      return next(new Error("Unauthorized: missing authentication token"));
+    }
+
+    const payload = await verifyToken(token, {
+      secretKey: process.env.CLERK_SECRET_KEY,
+    });
+    if (!payload?.sub) {
+      return next(new Error("Unauthorized: invalid token"));
+    }
+
+    socket.data.clerkUserId = payload.sub;
+    next();
+  } catch (err) {
+    console.error("[Socket Auth Error]", err?.message || err);
+    next(new Error("Unauthorized: invalid or expired session"));
+  }
 });
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -70,7 +148,9 @@ function getSanitizedRoom(room) {
     hostId: room.hostId,
     participants: room.participants.map((p) => ({
       id: p.id,
+      clerkUserId: p.clerkUserId || p.id,
       username: p.username,
+      imageUrl: p.imageUrl || "",
       role: p.role,
       connected: p.connected,
       joinedAt: p.joinedAt,
@@ -178,8 +258,12 @@ app.get("/", async (req, res, next) => {
 // ─── REST: CREATE ROOM ────────────────────────────────────────────────────────
 
 // Express 5 automatically forwards async errors — no try/catch needed.
-app.post("/api/rooms", async (req, res) => {
-  const username = req.body.username?.trim();
+app.post("/api/rooms", requireClerkAuth, async (req, res) => {
+  const userId = req.clerkUserId;
+  const requestedUsername = req.body.username?.trim();
+  const profile = await getClerkUserProfile(userId, requestedUsername);
+  const username = profile.username;
+
   if (!username) {
     return res.status(400).json({ success: false, message: "Username is required" });
   }
@@ -190,8 +274,10 @@ app.post("/api/rooms", async (req, res) => {
   } while (await Room.exists({ roomId }));
 
   const host = {
-    id: randomUUID(),
+    id: userId,
+    clerkUserId: userId,
     username,
+    imageUrl: profile.imageUrl,
     role: "host",
     socketId: null,
     connected: false,
@@ -234,10 +320,12 @@ app.post("/api/rooms", async (req, res) => {
 
 // ─── REST: JOIN ROOM ──────────────────────────────────────────────────────────
 
-app.post("/api/rooms/:roomId/join", async (req, res) => {
+app.post("/api/rooms/:roomId/join", requireClerkAuth, async (req, res) => {
+  const userId = req.clerkUserId;
   const roomId = req.params.roomId?.toLowerCase().trim();
-  const username = req.body.username?.trim();
-  const existingParticipantId = req.body.participantId?.trim();
+  const requestedUsername = req.body.username?.trim();
+  const profile = await getClerkUserProfile(userId, requestedUsername);
+  const username = profile.username;
 
   if (!username) {
     return res.status(400).json({ success: false, message: "Username is required" });
@@ -251,23 +339,27 @@ app.post("/api/rooms/:roomId/join", async (req, res) => {
     });
   }
 
-  if (existingParticipantId && room.kickedParticipantIds.includes(existingParticipantId)) {
+  if (room.kickedParticipantIds.includes(userId)) {
     return res.status(403).json({
       success: false,
       message: "You have been removed from this room by the host.",
     });
   }
 
-  let participant = null;
-  if (existingParticipantId) {
-    participant = room.participants.find((p) => p.id === existingParticipantId);
-    if (participant) participant.username = username;
+  let participant = room.participants.find(
+    (p) => p.id === userId || p.clerkUserId === userId
+  );
+  if (participant) {
+    participant.username = username;
+    if (profile.imageUrl) participant.imageUrl = profile.imageUrl;
   }
 
   if (!participant) {
     participant = {
-      id: randomUUID(),
+      id: userId,
+      clerkUserId: userId,
       username,
+      imageUrl: profile.imageUrl,
       role: room.participants.length === 0 ? "host" : "participant",
       socketId: null,
       connected: false,
@@ -296,7 +388,7 @@ app.post("/api/rooms/:roomId/join", async (req, res) => {
 
 // ─── REST: GET ROOM INFO ──────────────────────────────────────────────────────
 
-app.get("/api/rooms/:roomId", async (req, res) => {
+app.get("/api/rooms/:roomId", requireClerkAuth, async (req, res) => {
   const roomId = req.params.roomId?.toLowerCase().trim();
   const room = await Room.findOne({ roomId });
   if (!room) {
@@ -331,8 +423,15 @@ io.on("connection", (socket) => {
   };
 
   // 1. JOIN ROOM
-  socket.on("join_room", async ({ roomId, participantId, username }) => {
+  socket.on("join_room", async ({ roomId, username }) => {
     roomId = roomId?.toLowerCase().trim();
+    const participantId = socket.data.clerkUserId;
+    if (!participantId) {
+      socket.emit("room_error", "Authentication required.");
+      socket.disconnect();
+      return;
+    }
+
     const room = await Room.findOne({ roomId });
 
     if (!room) {
@@ -346,14 +445,19 @@ io.on("connection", (socket) => {
       return;
     }
 
-    let participant = room.participants.find((p) => p.id === participantId);
+    let participant = room.participants.find(
+      (p) => p.id === participantId || p.clerkUserId === participantId
+    );
 
     if (!participant) {
+      const profile = await getClerkUserProfile(participantId, username?.trim());
       const isHostFallback =
         room.participants.length === 0 || room.hostId === participantId;
       participant = {
-        id: participantId || randomUUID(),
-        username: username || "Guest",
+        id: participantId,
+        clerkUserId: participantId,
+        username: profile.username || "Guest",
+        imageUrl: profile.imageUrl,
         role: isHostFallback ? "host" : "participant",
         socketId: socket.id,
         connected: true,
@@ -955,6 +1059,7 @@ io.on("connection", (socket) => {
 // 4-param signature required by Express to identify this as an error handler.
 // Returns JSON so the client never sees an HTML 500 page.
 // eslint-disable-next-line no-unused-vars
+
 app.use(function (err, req, res, next) {
   console.error("[Server Error]", err.message || err);
   if (res.headersSent) return;

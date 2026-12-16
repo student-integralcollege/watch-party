@@ -1,22 +1,3 @@
-/**
- * Extracts and validates an 11-character YouTube video ID
- * from virtually any YouTube URL format, share text, embed code, or raw ID.
- *
- * Handles:
- * - Direct ID: dQw4w9WgXcQ
- * - Standard: https://www.youtube.com/watch?v=dQw4w9WgXcQ
- * - Reversed / extra query params: https://www.youtube.com/watch?feature=shared&v=dQw4w9WgXcQ
- * - Short URLs: https://youtu.be/dQw4w9WgXcQ?si=xyz123
- * - Embed tags / iframe codes: <iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ"></iframe>
- * - Shorts: https://www.youtube.com/shorts/dQw4w9WgXcQ
- * - Live: https://www.youtube.com/live/dQw4w9WgXcQ
- * - Path-based: https://www.youtube.com/watch/dQw4w9WgXcQ
- * - Mobile / Music: m.youtube.com, music.youtube.com
- * - Protocol-less: youtube.com/watch?v=dQw4w9WgXcQ, youtu.be/dQw4w9WgXcQ
- * - Text containing links: "Watch this: https://youtu.be/dQw4w9WgXcQ!"
- * - Invisible unicode characters (BOM, LRM, RLM, zero-width space from mobile copy-paste)
- * - URL encoded strings: https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D...
- */
 export function extractVideoId(input) {
   if (!input || typeof input !== "string") {
     return { valid: false, error: "Please enter a valid YouTube URL or video ID." };

@@ -1,19 +1,38 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
+import {
+  SignedIn,
+  SignedOut,
+  SignInButton,
+  SignUpButton,
+  UserButton,
+  useAuth,
+  useUser,
+} from "@clerk/clerk-react";
 import { BACKEND_URL } from "../utils/config";
 
 function Home({ initialRoomCode = "", onEnterRoom }) {
+  const { isSignedIn, getToken } = useAuth();
+  const { user } = useUser();
+
   const [username, setUsername] = useState(() => {
-    return localStorage.getItem("watchparty_username") || "";
+    return localStorage.getItem("watchparty_username");
   });
-  const [roomCode, setRoomCode] = useState(initialRoomCode);
+  const [roomCode, setRoomCode] = useState(null);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
-  useEffect(() => {
-    if (initialRoomCode) {
-      setRoomCode(initialRoomCode);
-    }
-  }, [initialRoomCode]);
+  const clerkFallbackName =
+    isSignedIn && user
+      ? user.fullName ||
+        user.username ||
+        user.firstName ||
+        user.primaryEmailAddress?.emailAddress?.split("@")[0] ||
+        ""
+      : "";
+
+  const effectiveUsername =
+    username !== null && username !== "" ? username : clerkFallbackName;
+  const effectiveRoomCode = roomCode !== null ? roomCode : initialRoomCode;
 
   // Persist username in local storage
   function handleUsernameChange(val) {
@@ -24,8 +43,12 @@ function Home({ initialRoomCode = "", onEnterRoom }) {
   // CREATE ROOM
   async function handleCreateRoom() {
     setErrorMessage("");
-    const trimmedUser = username.trim();
+    if (!isSignedIn) {
+      setErrorMessage("Please sign in first to create a room.");
+      return;
+    }
 
+    const trimmedUser = effectiveUsername.trim();
     if (!trimmedUser) {
       setErrorMessage("Please enter your username first!");
       return;
@@ -33,11 +56,16 @@ function Home({ initialRoomCode = "", onEnterRoom }) {
 
     try {
       setLoading(true);
+      const token = await getToken();
+      if (!token) {
+        throw new Error("Could not retrieve session token. Please sign in again.");
+      }
 
       const response = await fetch(`${BACKEND_URL}/api/rooms`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           username: trimmedUser,
@@ -66,8 +94,13 @@ function Home({ initialRoomCode = "", onEnterRoom }) {
   // JOIN ROOM
   async function handleJoinRoom() {
     setErrorMessage("");
-    const trimmedUser = username.trim();
-    const trimmedCode = roomCode.trim();
+    if (!isSignedIn) {
+      setErrorMessage("Please sign in first to join a room.");
+      return;
+    }
+
+    const trimmedUser = effectiveUsername.trim();
+    const trimmedCode = effectiveRoomCode.trim();
 
     if (!trimmedUser) {
       setErrorMessage("Please enter your username first!");
@@ -81,6 +114,10 @@ function Home({ initialRoomCode = "", onEnterRoom }) {
 
     try {
       setLoading(true);
+      const token = await getToken();
+      if (!token) {
+        throw new Error("Could not retrieve session token. Please sign in again.");
+      }
 
       const response = await fetch(
         `${BACKEND_URL}/api/rooms/${trimmedCode}/join`,
@@ -88,6 +125,7 @@ function Home({ initialRoomCode = "", onEnterRoom }) {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify({
             username: trimmedUser,
@@ -117,8 +155,28 @@ function Home({ initialRoomCode = "", onEnterRoom }) {
   return (
     <main className="home">
       <nav className="navbar">
-        <h2>WatchParty</h2>
-        <p>Watch together, anywhere.</p>
+        <div>
+          <h2>WatchParty</h2>
+        </div>
+
+        <div className="navbar-actions">
+          <p className="navbar-tagline">Watch together, anywhere.</p>
+          <SignedOut>
+            <SignInButton mode="modal">
+              <button type="button" className="auth-btn-secondary">
+                Sign In
+              </button>
+            </SignInButton>
+            <SignUpButton mode="modal">
+              <button type="button" className="auth-btn-primary">
+                Sign Up
+              </button>
+            </SignUpButton>
+          </SignedOut>
+          <SignedIn>
+            <UserButton />
+          </SignedIn>
+        </div>
       </nav>
 
       {errorMessage && (
@@ -153,7 +211,10 @@ function Home({ initialRoomCode = "", onEnterRoom }) {
             fontSize: "14px",
           }}
         >
-          You are invited to join room: <strong>{initialRoomCode}</strong>. Enter your username to hop in!
+          You are invited to join room: <strong>{initialRoomCode}</strong>.{" "}
+          {isSignedIn
+            ? "Enter your display name to hop in!"
+            : "Sign in to join the party!"}
         </div>
       )}
 
@@ -165,49 +226,71 @@ function Home({ initialRoomCode = "", onEnterRoom }) {
           YouTube videos together in real time.
         </p>
 
-        <input
-          type="text"
-          placeholder="Enter your username"
-          value={username}
-          onChange={(e) => handleUsernameChange(e.target.value)}
-          className="username-input"
-          autoFocus={!initialRoomCode}
-        />
-      </section>
-
-      <section className="room-actions">
-        <div className="room-card">
-          <h2>Create a Room</h2>
-
-          <p>
-            Start a watch party and invite your friends
-            to watch together.
-          </p>
-
-          <button onClick={handleCreateRoom} disabled={loading}>
-            {loading ? "Please wait..." : "Create Room"}
-          </button>
-        </div>
-
-        <div className="room-card">
-          <h2>Join a Room</h2>
-
-          <p>
-            Have a room code? Enter it below and join your friends.
-          </p>
-
+        <SignedIn>
           <input
             type="text"
-            placeholder="Enter room code"
-            value={roomCode}
-            onChange={(e) => setRoomCode(e.target.value)}
+            placeholder="Enter your display name"
+            value={effectiveUsername}
+            onChange={(e) => handleUsernameChange(e.target.value)}
+            className="username-input"
+            autoFocus={!initialRoomCode}
           />
+        </SignedIn>
 
-          <button onClick={handleJoinRoom} disabled={loading}>
-            {loading ? "Please wait..." : "Join Room"}
-          </button>
-        </div>
+        <SignedOut>
+          <div className="auth-gate-card">
+            <p>Sign in with your account to create or join a WatchParty room.</p>
+            <div className="auth-gate-actions">
+              <SignInButton mode="modal">
+                <button type="button" className="auth-btn-primary">
+                  Sign In to Continue
+                </button>
+              </SignInButton>
+              <SignUpButton mode="modal">
+                <button type="button" className="auth-btn-secondary">
+                  Create Account
+                </button>
+              </SignUpButton>
+            </div>
+          </div>
+        </SignedOut>
       </section>
+
+      <SignedIn>
+        <section className="room-actions">
+          <div className="room-card">
+            <h2>Create a Room</h2>
+
+            <p>
+              Start a watch party and invite your friends
+              to watch together.
+            </p>
+
+            <button onClick={handleCreateRoom} disabled={loading}>
+              {loading ? "Please wait..." : "Create Room"}
+            </button>
+          </div>
+
+          <div className="room-card">
+            <h2>Join a Room</h2>
+
+            <p>
+              Have a room code? Enter it below and join your friends.
+            </p>
+
+            <input
+              type="text"
+              placeholder="Enter room code"
+              value={effectiveRoomCode}
+              onChange={(e) => setRoomCode(e.target.value)}
+            />
+
+            <button onClick={handleJoinRoom} disabled={loading}>
+              {loading ? "Please wait..." : "Join Room"}
+            </button>
+          </div>
+        </section>
+      </SignedIn>
     </main>
   );
 }

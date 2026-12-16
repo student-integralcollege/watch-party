@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { io } from "socket.io-client";
+import { UserButton, useAuth } from "@clerk/clerk-react";
 import YouTubePlayer from "../components/YouTubePlayer";
 import { SOCKET_URL } from "../utils/config";
 import { extractVideoId } from "../utils/youtube";
 
 function Room({ roomId, participant, initialRoom, onLeave }) {
+  const { isLoaded, isSignedIn, getToken } = useAuth();
   const socketRef = useRef(null);
   const chatBottomRef = useRef(null);
 
@@ -14,12 +16,12 @@ function Room({ roomId, participant, initialRoom, onLeave }) {
   const [videoUrl, setVideoUrl] = useState("");
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [activeTab, setActiveTab] = useState("chat"); // 'participants' | 'requests' | 'chat'
+  const [activeTab, setActiveTab] = useState("chat"); 
   const [chatInput, setChatInput] = useState("");
   const [toasts, setToasts] = useState([]);
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
-  const [requestModalAction, setRequestModalAction] = useState(null); // 'seek' | 'change_video' | null
+  const [requestModalAction, setRequestModalAction] = useState(null);
   const [requestSeekTime, setRequestSeekTime] = useState(0);
 
   // Toast notification helper
@@ -41,7 +43,17 @@ function Room({ roomId, participant, initialRoom, onLeave }) {
 
   // Socket Connection and Event Listeners
   useEffect(() => {
+    if (!isLoaded || !isSignedIn) return;
+
     const socket = io(SOCKET_URL, {
+      auth: async (cb) => {
+        try {
+          const token = await getToken();
+          cb({ token });
+        } catch {
+          cb({ token: null });
+        }
+      },
       reconnectionAttempts: 15,
       reconnectionDelay: 1000,
       transports: ["polling", "websocket"],
@@ -52,7 +64,6 @@ function Room({ roomId, participant, initialRoom, onLeave }) {
       setConnected(true);
       socket.emit("join_room", {
         roomId,
-        participantId: participant.id,
         username: participant.username,
       });
     });
@@ -63,6 +74,9 @@ function Room({ roomId, participant, initialRoom, onLeave }) {
 
     socket.on("connect_error", (err) => {
       console.warn("Socket connection error:", err.message);
+      if (err.message?.toLowerCase().includes("unauthorized")) {
+        addToast("Session expired or unauthorized. Please sign in again.", "error");
+      }
     });
 
     socket.on("room_joined", (syncedRoom) => {
@@ -143,7 +157,7 @@ function Room({ roomId, participant, initialRoom, onLeave }) {
       // Explicit leave only happens when clicking "Leave Room".
       socket.disconnect();
     };
-  }, [roomId, participant.id, participant.username]);
+  }, [roomId, participant.id, participant.username, isLoaded, isSignedIn, getToken, onLeave]);
 
   // Auto-scroll chat to bottom
   useEffect(() => {
@@ -362,6 +376,8 @@ function Room({ roomId, participant, initialRoom, onLeave }) {
           <button className="btn-danger" onClick={handleLeaveRoom}>
             Leave Room
           </button>
+
+          <UserButton />
         </div>
       </header>
 
@@ -623,9 +639,17 @@ function Room({ roomId, participant, initialRoom, onLeave }) {
                   <div key={person.id} className="participant-item">
                     <div className="participant-header">
                       <div className="participant-info">
-                        <div className="participant-avatar">
-                          {person.username.charAt(0).toUpperCase()}
-                        </div>
+                        {person.imageUrl ? (
+                          <img
+                            src={person.imageUrl}
+                            alt={person.username}
+                            className="participant-avatar-img"
+                          />
+                        ) : (
+                          <div className="participant-avatar">
+                            {person.username.charAt(0).toUpperCase()}
+                          </div>
+                        )}
                         <div>
                           <span className="participant-username">
                             {person.username}

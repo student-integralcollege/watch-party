@@ -5,7 +5,9 @@ import mongoose from "mongoose";
 const ParticipantSchema = new mongoose.Schema(
   {
     id: { type: String, required: true },
+    clerkUserId: { type: String, default: null },
     username: { type: String, required: true, trim: true },
+    imageUrl: { type: String, default: "" },
     role: {
       type: String,
       enum: ["host", "moderator", "participant"],

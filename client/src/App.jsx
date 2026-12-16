@@ -1,8 +1,10 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
+import { useAuth } from "@clerk/clerk-react";
 import Home from "./pages/Home";
 import Room from "./pages/Room";
 
 function App() {
+  const { isLoaded, isSignedIn, userId } = useAuth();
   const [currentPath, setCurrentPath] = useState(window.location.pathname);
   const [activeRoom, setActiveRoom] = useState(() => {
     // Attempt to restore active session from sessionStorage
@@ -24,6 +26,20 @@ function App() {
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
 
+  const isSessionValidForUser = Boolean(
+    isSignedIn &&
+      activeRoom &&
+      (!activeRoom.participant?.id || activeRoom.participant.id === userId)
+  );
+
+  // Sync external sessionStorage if user signed out or switched Clerk accounts
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (activeRoom && !isSessionValidForUser) {
+      sessionStorage.removeItem("watchparty_active_room");
+    }
+  }, [isLoaded, activeRoom, isSessionValidForUser]);
+
   // Parse room code from /room/:roomId
   const roomMatch = currentPath.match(/^\/room\/([a-zA-Z0-9_-]+)/i);
   const pathRoomId = roomMatch ? roomMatch[1].toLowerCase() : null;
@@ -40,15 +56,26 @@ function App() {
   }
 
   // Handle leaving a room
-  function handleLeaveRoom() {
+  const handleLeaveRoom = useCallback(() => {
     setActiveRoom(null);
     sessionStorage.removeItem("watchparty_active_room");
     window.history.pushState(null, "", "/");
     setCurrentPath("/");
+  }, []);
+
+  if (!isLoaded) {
+    return (
+      <div className="loading-screen">
+        <p>Loading WatchParty...</p>
+      </div>
+    );
   }
 
-  // If we have an active room and the URL matches that room (or user just joined)
-  if (activeRoom && (!pathRoomId || pathRoomId === activeRoom.roomId.toLowerCase())) {
+  // If signed in with an active room matching the URL (or user just joined)
+  if (
+    isSessionValidForUser &&
+    (!pathRoomId || pathRoomId === activeRoom.roomId.toLowerCase())
+  ) {
     return (
       <Room
         roomId={activeRoom.roomId}
