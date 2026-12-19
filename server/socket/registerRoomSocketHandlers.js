@@ -1,4 +1,16 @@
 import { randomUUID } from "crypto";
+import { incrementRateLimitCounter } from "../services/redisRateLimit.js";
+
+async function findPlaybackRoom(Room, roomId, participantId) {
+  return Room.findOne({ roomId })
+    .select("roomId playback lastActivityAt participants.id participants.role")
+    .then((room) => {
+      if (!room) return null;
+      const participant = room.participants.find((member) => member.id === participantId);
+      if (!participant || !["host", "moderator"].includes(participant.role)) return null;
+      return room;
+    });
+}
 
 export function registerRoomSocketHandlers(io, {
   Room,
@@ -7,11 +19,55 @@ export function registerRoomSocketHandlers(io, {
   broadcastRoom,
   handleHostDeparture,
   removeParticipantFromRoom,
+  getClerkUserProfile,
+  redisClient,
 }) {
   // ─── SOCKET.IO ────────────────────────────────────────────────────────────────
 
   io.on("connection", (socket) => {
     console.log(`[Socket Connected] Socket ID: ${socket.id}`);
+
+    const eventTimes = new Map();
+    socket.use((packet, next) => {
+      const now = Date.now();
+      const incomingEvent = packet[0];
+      const eventName = ["send_message", "request_action", "seek"].includes(incomingEvent)
+        ? incomingEvent
+        : "other";
+      const limit = eventName === "send_message" ? 6 : eventName === "request_action" ? 10 : eventName === "seek" ? 12 : 60;
+      const windowMs = eventName === "request_action" ? 60000 : 10000;
+      if (redisClient) {
+        if (!redisClient.isReady) {
+          socket.emit("room_error", "Room actions are temporarily unavailable. Please try again shortly.");
+          return;
+        }
+        const accountId = socket.data.clerkUserId || socket.id;
+        const key = `watchparty:socket-rate:${accountId}:${eventName}:${Math.floor(now / windowMs)}`;
+        incrementRateLimitCounter(redisClient, key, windowMs)
+          .then((count) => {
+            if (count > limit) {
+              socket.emit("room_error", "You are sending actions too quickly. Please wait a moment.");
+              return;
+            }
+            next();
+          })
+          .catch((error) => {
+            console.error("[Socket rate limit store]", error.message);
+            socket.emit("room_error", "Room actions are temporarily unavailable. Please try again shortly.");
+          });
+        return;
+      }
+      const recentTimes = (eventTimes.get(eventName) || []).filter(
+        (timestamp) => timestamp > now - windowMs
+      );
+      if (recentTimes.length >= limit) {
+        socket.emit("room_error", "You are sending actions too quickly. Please wait a moment.");
+        return;
+      }
+      recentTimes.push(now);
+      eventTimes.set(eventName, recentTimes);
+      next();
+    });
 
     // Socket.IO does not handle rejected promises returned by async listeners.
     // A transient MongoDB/network failure in any handler would otherwise crash Node.
@@ -23,9 +79,19 @@ export function registerRoomSocketHandlers(io, {
           Promise.resolve()
             .then(() => asyncListener(...listenerArgs))
             .catch((err) => {
-              console.error(`[Socket ${eventName}] ${err?.stack || err}`);
+              console.error(JSON.stringify({
+                event: "socket_error",
+                socketEvent: eventName,
+                name: err?.name || "Error",
+                code: err?.code || null,
+              }));
               if (eventName !== "disconnect" && socket.connected) {
-                socket.emit("room_error", "A temporary server or database error occurred. Please try again.");
+                socket.emit(
+                  "room_error",
+                  err?.name === "VersionError"
+                    ? "The room changed while your action was processing. Please try again."
+                    : "A temporary server or database error occurred. Please try again."
+                );
               }
             });
         };
@@ -36,6 +102,10 @@ export function registerRoomSocketHandlers(io, {
     // 1. JOIN ROOM
     socket.on("join_room", async ({ roomId, username }) => {
       roomId = roomId?.toLowerCase().trim();
+      if (!/^(?:[a-f0-9]{8}|[a-f0-9]{24})$/.test(roomId || "")) {
+        socket.emit("room_error", "Invalid room code.");
+        return;
+      }
       const participantId = socket.data.clerkUserId;
       if (!participantId) {
         socket.emit("room_error", "Authentication required.");
@@ -61,6 +131,14 @@ export function registerRoomSocketHandlers(io, {
       );
 
       if (!participant) {
+        if (room.participants.length >= 50) {
+          socket.emit("room_error", "This room has reached its participant limit.");
+          return;
+        }
+        if (typeof username === "string" && username.trim().length > 40) {
+          socket.emit("room_error", "Display names must be 40 characters or fewer.");
+          return;
+        }
         const profile = await getClerkUserProfile(participantId, username?.trim());
         const isHostFallback =
           room.participants.length === 0 || room.hostId === participantId;
@@ -87,6 +165,7 @@ export function registerRoomSocketHandlers(io, {
 
       participant.socketId = socket.id;
       participant.connected = true;
+      participant.connectionVersion = (participant.connectionVersion || 0) + 1;
       room.lastActivityAt = new Date();
       await room.save();
 
@@ -99,7 +178,7 @@ export function registerRoomSocketHandlers(io, {
       });
 
       socket.emit("room_joined", getSanitizedRoom(room));
-      await broadcastRoom(roomId);
+      await broadcastRoom(roomId, room);
 
       console.log(
         `[Room ${roomId}] ${participant.username} (${participant.role}) active on socket ${socket.id}`
@@ -111,17 +190,11 @@ export function registerRoomSocketHandlers(io, {
       const { roomId, participantId } = socket.data || {};
       if (!roomId) return socket.emit("room_error", "You are not connected to an active room.");
 
-      const room = await Room.findOne({ roomId });
-      if (!room) return;
-      const participant = room.participants.find((p) => p.id === participantId);
-      if (!participant) return;
-
-      if (participant.role !== "host" && participant.role !== "moderator") {
-        return socket.emit("room_error", "Only the host or moderators can directly play. Use 'Request Play'.");
-      }
+      const room = await findPlaybackRoom(Room, roomId, participantId);
+      if (!room) return socket.emit("room_error", "Only the host or moderators can directly play. Use 'Request Play'.");
 
       const time =
-        typeof currentTime === "number" && Number.isFinite(currentTime) && currentTime >= 0
+        typeof currentTime === "number" && Number.isFinite(currentTime) && currentTime >= 0 && currentTime <= 86400
           ? currentTime
           : getCurrentPlaybackTime(room);
 
@@ -138,7 +211,6 @@ export function registerRoomSocketHandlers(io, {
         action: "play",
         serverTimestamp: Date.now(),
       });
-      await broadcastRoom(roomId);
     });
 
     // 3. PAUSE (Host / Moderator only)
@@ -146,17 +218,11 @@ export function registerRoomSocketHandlers(io, {
       const { roomId, participantId } = socket.data || {};
       if (!roomId) return socket.emit("room_error", "You are not connected to an active room.");
 
-      const room = await Room.findOne({ roomId });
-      if (!room) return;
-      const participant = room.participants.find((p) => p.id === participantId);
-      if (!participant) return;
-
-      if (participant.role !== "host" && participant.role !== "moderator") {
-        return socket.emit("room_error", "Only the host or moderators can directly pause. Use 'Request Pause'.");
-      }
+      const room = await findPlaybackRoom(Room, roomId, participantId);
+      if (!room) return socket.emit("room_error", "Only the host or moderators can directly pause. Use 'Request Pause'.");
 
       const time =
-        typeof currentTime === "number" && Number.isFinite(currentTime) && currentTime >= 0
+        typeof currentTime === "number" && Number.isFinite(currentTime) && currentTime >= 0 && currentTime <= 86400
           ? currentTime
           : getCurrentPlaybackTime(room);
 
@@ -173,7 +239,6 @@ export function registerRoomSocketHandlers(io, {
         action: "pause",
         serverTimestamp: Date.now(),
       });
-      await broadcastRoom(roomId);
     });
 
     // 4. SEEK (Host / Moderator only)
@@ -181,17 +246,11 @@ export function registerRoomSocketHandlers(io, {
       const { roomId, participantId } = socket.data || {};
       if (!roomId) return socket.emit("room_error", "You are not connected to an active room.");
 
-      const room = await Room.findOne({ roomId });
-      if (!room) return;
-      const participant = room.participants.find((p) => p.id === participantId);
-      if (!participant) return;
-
-      if (participant.role !== "host" && participant.role !== "moderator") {
-        return socket.emit("room_error", "Only the host or moderators can directly seek. Use 'Request Seek'.");
-      }
+      const room = await findPlaybackRoom(Room, roomId, participantId);
+      if (!room) return socket.emit("room_error", "Only the host or moderators can directly seek. Use 'Request Seek'.");
 
       const time = Number(currentTime);
-      if (!Number.isFinite(time) || time < 0) return;
+      if (!Number.isFinite(time) || time < 0 || time > 86400) return;
 
       room.playback.currentTime = time;
       room.playback.lastUpdated = Date.now();
@@ -205,7 +264,6 @@ export function registerRoomSocketHandlers(io, {
         action: "seek",
         serverTimestamp: Date.now(),
       });
-      await broadcastRoom(roomId);
     });
 
     // 5. CHANGE VIDEO (Host / Moderator only)
@@ -253,7 +311,6 @@ export function registerRoomSocketHandlers(io, {
         serverTimestamp: Date.now(),
       });
       io.to(roomId).emit("new_message", msg);
-      await broadcastRoom(roomId);
     });
 
     // 6. REQUEST ACTION (Participant → asks host/moderator)
@@ -275,7 +332,7 @@ export function registerRoomSocketHandlers(io, {
         return socket.emit("room_error", "A valid 11-character YouTube video ID is required.");
       }
 
-      if (action === "seek" && (typeof currentTime !== "number" || currentTime < 0)) {
+      if (action === "seek" && (typeof currentTime !== "number" || !Number.isFinite(currentTime) || currentTime < 0 || currentTime > 86400)) {
         return socket.emit("room_error", "A valid seek timestamp is required.");
       }
 
@@ -285,6 +342,9 @@ export function registerRoomSocketHandlers(io, {
       if (existing) {
         return socket.emit("room_error", `You already have a pending '${action}' request.`);
       }
+      if (room.requests.length >= 25) {
+        return socket.emit("room_error", "This room has too many pending requests. Please try again later.");
+      }
 
       const request = {
         id: randomUUID(),
@@ -292,7 +352,7 @@ export function registerRoomSocketHandlers(io, {
         username: participant.username,
         action,
         videoId: videoId || null,
-        currentTime: typeof currentTime === "number" ? Math.max(0, currentTime) : null,
+          currentTime: typeof currentTime === "number" && Number.isFinite(currentTime) ? Math.min(86400, Math.max(0, currentTime)) : null,
         note: note ? String(note).slice(0, 100).trim() : "",
         createdAt: Date.now(),
         status: "pending",
@@ -304,7 +364,7 @@ export function registerRoomSocketHandlers(io, {
 
       console.log(`[Room ${roomId}] Request added by ${participant.username}: ${action}`);
       io.to(roomId).emit("new_approval_request", request);
-      await broadcastRoom(roomId);
+      await broadcastRoom(roomId, room);
       socket.emit("request_submitted", { requestId: request.id, action });
     });
 
@@ -380,7 +440,7 @@ export function registerRoomSocketHandlers(io, {
         handledBy: participant.username,
       });
       io.to(roomId).emit("new_message", systemMsg);
-      await broadcastRoom(roomId);
+      await broadcastRoom(roomId, room);
     });
 
     // 8. REJECT REQUEST (Host / Moderator only)
@@ -417,7 +477,7 @@ export function registerRoomSocketHandlers(io, {
         status: "rejected",
         handledBy: participant.username,
       });
-      await broadcastRoom(roomId);
+      await broadcastRoom(roomId, room);
     });
 
     // 9. PROMOTE TO MODERATOR (Host only)
@@ -453,7 +513,7 @@ export function registerRoomSocketHandlers(io, {
       await room.save();
 
       io.to(roomId).emit("new_message", systemMsg);
-      await broadcastRoom(roomId);
+      await broadcastRoom(roomId, room);
     });
 
     // 10. DEMOTE TO PARTICIPANT (Host only)
@@ -489,7 +549,7 @@ export function registerRoomSocketHandlers(io, {
       await room.save();
 
       io.to(roomId).emit("new_message", systemMsg);
-      await broadcastRoom(roomId);
+      await broadcastRoom(roomId, room);
     });
 
     // 11. KICK PARTICIPANT (Host only)
@@ -542,7 +602,7 @@ export function registerRoomSocketHandlers(io, {
         await updatedRoom.save();
       }
       io.to(roomId).emit("new_message", systemMsg);
-      await broadcastRoom(roomId);
+      await broadcastRoom(roomId, updatedRoom || room);
     });
 
     // 12. TRANSFER HOST (Host only)
@@ -579,7 +639,7 @@ export function registerRoomSocketHandlers(io, {
       await room.save();
 
       io.to(roomId).emit("new_message", systemMsg);
-      await broadcastRoom(roomId);
+      await broadcastRoom(roomId, room);
     });
 
     // 13. SEND CHAT MESSAGE
@@ -614,7 +674,7 @@ export function registerRoomSocketHandlers(io, {
       room.lastActivityAt = new Date();
       await room.save();
 
-      console.log(`[Room ${roomId} Chat] ${participant.username}: ${trimmed}`);
+      console.log(`[Room ${roomId} Chat] message accepted for participant ${participant.id}`);
       io.to(roomId).emit("new_message", msg);
     });
 
@@ -644,10 +704,14 @@ export function registerRoomSocketHandlers(io, {
       if (!room) return;
       const participant = room.participants.find((p) => p.id === participantId);
       if (!participant) return;
+      if (participant.socketId !== socket.id) return;
 
-      participant.connected = false;
-      participant.socketId = null;
-      await room.save();
+      const disconnectedVersion = participant.connectionVersion || 0;
+      const disconnectUpdate = await Room.updateOne(
+        { roomId, participants: { $elemMatch: { id: participantId, socketId: socket.id } } },
+        { $set: { "participants.$.connected": false, "participants.$.socketId": null } }
+      );
+      if (!disconnectUpdate.modifiedCount) return;
 
       // Grace period for reconnection (tab reload, network blip)
       setTimeout(() => {
@@ -655,7 +719,12 @@ export function registerRoomSocketHandlers(io, {
         const currentRoom = await Room.findOne({ roomId });
         if (!currentRoom) return;
         const p = currentRoom.participants.find((x) => x.id === participantId);
-        if (p && !p.connected) {
+        if (
+          p &&
+          !p.connected &&
+          !p.socketId &&
+          (p.connectionVersion || 0) === disconnectedVersion
+        ) {
           await removeParticipantFromRoom(currentRoom, participantId, "disconnected");
         }
         })().catch((err) => {

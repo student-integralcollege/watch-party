@@ -19,6 +19,7 @@ function RoomPlaybackPanel({
   onPlay,
   onPause,
   onSeekChange,
+  onSeekCommit,
   formatTime,
 }) {
   return (
@@ -126,6 +127,11 @@ function RoomPlaybackPanel({
             value={currentTime}
             disabled={!canControl || !room?.videoId}
             onChange={(e) => onSeekChange(e.target.value)}
+            onPointerDown={() => onSeekChange(null)}
+            onPointerUp={onSeekCommit}
+            onTouchEnd={onSeekCommit}
+            onKeyDown={() => onSeekChange(null)}
+            onKeyUp={onSeekCommit}
             title={
               canControl
                 ? "Seek playback"

@@ -3,6 +3,7 @@ import cors from "cors";
 import { createServer } from "http";
 import { Server } from "socket.io";
 import { pathToFileURL } from "url";
+import { randomUUID } from "crypto";
 import "dotenv/config";
 
 import { connectDB } from "./db.js";
@@ -12,6 +13,8 @@ import { createRoomHelpers } from "./services/roomHelpers.js";
 import { createLiveKitAccess, isLiveKitConfigured } from "./services/liveKitService.js";
 import { registerRoomRoutes } from "./routes/roomRoutes.js";
 import { registerRoomSocketHandlers } from "./socket/registerRoomSocketHandlers.js";
+import { createAccountRateLimit } from "./middleware/rateLimit.js";
+import { initializeRedisInfrastructure } from "./services/redisInfrastructure.js";
 
 const app = express();
 const httpServer = createServer(app);
@@ -46,6 +49,7 @@ function isOriginAllowed(origin) {
 }
 
 const io = new Server(httpServer, {
+  maxHttpBufferSize: 16 * 1024,
   cors: {
     origin: (origin, callback) => {
       if (isOriginAllowed(origin)) {
@@ -57,6 +61,7 @@ const io = new Server(httpServer, {
     credentials: true,
   },
 });
+const redisInfrastructure = initializeRedisInfrastructure(io);
 
 const corsOptions = {
   origin: (origin, callback) => {
@@ -71,9 +76,44 @@ const corsOptions = {
 };
 
 app.use(cors(corsOptions));
-app.use(express.json());
+app.use((req, res, next) => {
+  req.requestId = randomUUID();
+  res.setHeader("X-Request-Id", req.requestId);
+  const startedAt = Date.now();
+  res.on("finish", () => {
+    const route = req.route?.path ? `${req.baseUrl}${req.route.path}` : req.path === "/" ? "/" : "unmatched";
+    console.log(JSON.stringify({
+      event: "http_request",
+      requestId: req.requestId,
+      method: req.method,
+      route,
+      status: res.statusCode,
+      durationMs: Date.now() - startedAt,
+    }));
+  });
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  res.setHeader("Permissions-Policy", "camera=(self), microphone=(self), geolocation=()");
+  if (process.env.NODE_ENV === "production") {
+    res.setHeader("Strict-Transport-Security", "max-age=31536000");
+  }
+  next();
+});
+app.use(express.json({ limit: "16kb" }));
+app.use("/api", async (req, res, next) => {
+  try {
+    await redisInfrastructure.ready;
+    next();
+  } catch (error) {
+    next(error);
+  }
+});
 
-const { requireClerkAuth, getClerkUserProfile } = registerClerkAuth(app, io, { connectDB });
+const { requireClerkAuth, getClerkUserProfile } = registerClerkAuth(app, io, {
+  connectDB,
+  redisReady: redisInfrastructure.ready,
+});
 
 app.use(async (req, res, next) => {
   try {
@@ -85,25 +125,49 @@ app.use(async (req, res, next) => {
 });
 
 const { getCurrentPlaybackTime, getSanitizedRoom, broadcastRoom, handleHostDeparture, removeParticipantFromRoom } = createRoomHelpers({ Room, io });
+const createRoomRateLimit = createAccountRateLimit({ limit: 5, windowMs: 60_000, action: "create-room", redisClient: redisInfrastructure.client });
+const joinRoomRateLimit = createAccountRateLimit({ limit: 20, windowMs: 60_000, action: "join-room", redisClient: redisInfrastructure.client });
 
 registerRoomRoutes(app, {
   io,
   Room,
   requireClerkAuth,
+  createRoomRateLimit,
+  joinRoomRateLimit,
   getClerkUserProfile,
   getSanitizedRoom,
   isLiveKitConfigured,
   createLiveKitAccess,
 });
-registerRoomSocketHandlers(io, { Room, getCurrentPlaybackTime, getSanitizedRoom, broadcastRoom, handleHostDeparture, removeParticipantFromRoom });
+app.get("/readyz", async (req, res) => {
+  if (redisInfrastructure.client && !redisInfrastructure.client.isReady) {
+    return res.status(503).json({ status: "not_ready", dependency: "redis" });
+  }
+  res.json({ status: "ready" });
+});
+registerRoomSocketHandlers(io, {
+  Room,
+  getCurrentPlaybackTime,
+  getSanitizedRoom,
+  broadcastRoom,
+  handleHostDeparture,
+  removeParticipantFromRoom,
+  getClerkUserProfile,
+  redisClient: redisInfrastructure.client,
+});
 
 
 app.use(function (err, req, res, next) {
-  console.error("[Server Error]", err.message || err);
+  console.error(JSON.stringify({ event: "server_error", requestId: req.requestId, name: err.name || "Error" }));
   if (res.headersSent) return;
-  res.status(err.status || 500).json({
+  const status = err.name === "VersionError" ? 409 : err.status || 500;
+  res.status(status).json({
     success: false,
-    message: err.message || "Internal server error",
+    message: err.name === "VersionError"
+      ? "The room changed while your action was processing. Please try again."
+      : status < 500
+        ? err.message || "Request could not be completed."
+        : "Internal server error",
   });
 });
 
@@ -111,6 +175,7 @@ app.use(function (err, req, res, next) {
 
 async function start() {
   await connectDB();
+  await redisInfrastructure.ready;
   httpServer.listen(PORT, () => {
     console.log(`WatchParty server listening on port ${PORT}`);
   });

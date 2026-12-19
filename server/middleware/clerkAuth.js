@@ -1,6 +1,6 @@
 import { clerkMiddleware, clerkClient, getAuth, verifyToken } from "@clerk/express";
 
-export function registerClerkAuth(app, io, { connectDB }) {
+export function registerClerkAuth(app, io, { connectDB, redisReady = Promise.resolve() }) {
   function hasConfiguredClerkKey() {
     const key = process.env.CLERK_SECRET_KEY?.trim();
     return Boolean(key && !key.includes("replace_with_your") && !key.includes("..."));
@@ -99,6 +99,13 @@ export function registerClerkAuth(app, io, { connectDB }) {
   }
 
   io.use(async (socket, next) => {
+    try {
+      await redisReady;
+    } catch (err) {
+      console.error(JSON.stringify({ event: "socket_infrastructure_error", name: err?.name || "Error" }));
+      return next(new Error("Room service temporarily unavailable"));
+    }
+
     try {
       await connectDB();
       if (!hasConfiguredClerkKey()) {

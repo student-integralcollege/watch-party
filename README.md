@@ -47,7 +47,7 @@ When a new user joins or reconnects, they immediately jump to the exact broadcas
 ## 2. Core Features
 
 ### A. Room Management & Invite Links
-- **Unique Room IDs:** 8-character unique alphanumeric identifiers.
+- **Unique Room IDs:** New rooms use 24-character random hexadecimal invite codes. Existing 8-character room codes remain supported.
 - **Shareable Invite Links:** Links follow the structure `http://localhost:5173/room/ROOM_ID`. One-click "Copy Invite Link" with instant visual confirmation.
 - **Direct Link Joining:** Navigating directly to an invite URL prompts the user to enter a username and immediately hops them into the room.
 - **Session Persistence:** Active room sessions and usernames are cached in `sessionStorage` and `localStorage` to survive page refreshes.
@@ -90,7 +90,7 @@ Accepts any valid YouTube link or raw ID:
 
 - **Frontend:** React 19, Vite, JavaScript, CSS3 (responsive dark theme), `react-youtube`, `socket.io-client`.
 - **Backend:** Node.js, Express 5, Socket.IO, `cors`, `dotenv`.
-- **Storage:** In-memory state storage (fast, zero external database setup required for the MVP).
+- **Storage:** MongoDB stores room state and message history. Optional Redis coordinates room broadcasts and action limits across backend instances.
 
 ---
 
@@ -139,6 +139,7 @@ npm run dev
 | `LIVEKIT_API_KEY` | (required for calls) | LiveKit server API key; never expose this to the browser |
 | `LIVEKIT_API_SECRET` | (required for calls) | LiveKit server API secret; never expose this to the browser |
 | `LIVEKIT_URL` | (required for calls) | LiveKit WebSocket server URL, such as `wss://your-project.livekit.cloud` |
+| `REDIS_URL` | (optional for local development) | Private Redis connection URL for cross-instance Socket.IO broadcasts and shared room-action rate limits |
 
 Voice and video calls use the authenticated `POST /api/rooms/:roomId/livekit-token` endpoint. It only issues a short-lived token to an existing, non-kicked room participant. Add the three LiveKit variables to `server/.env` for local development and to the backend deployment environment. No LiveKit credentials are required in the frontend.
 
@@ -147,6 +148,7 @@ Voice and video calls use the authenticated `POST /api/rooms/:roomId/livekit-tok
 |---|---|---|
 | `VITE_BACKEND_URL` | `http://localhost:5000` | Base URL for REST API endpoints |
 | `VITE_SOCKET_URL` | `http://localhost:5000` | Socket.IO server connection URL |
+| `VITE_SOCKET_TRANSPORTS` | `websocket,polling` | Comma-separated Socket.IO transports. Use `websocket` on hosts without sticky sessions. |
 
 ---
 
@@ -182,16 +184,16 @@ npm test
 8. In Bob's window, click **Request Play** or **Request Seek**; observe the badge and approval card in Alice's **Requests** tab.
 9. Click **Approve** in Alice's tab; verify that Bob receives a notification and the video executes the action.
 10. In Alice's **People** tab, click **Make Mod** on Bob; verify Bob can now directly control playback.
-11. In both windows, use the **Party call** microphone and camera buttons. Confirm each participant's tile, mute/camera status, and speaking indicator update in the other window.
-12. Click **Leave call** in one window. Confirm the video party and chat remain connected, then use **Rejoin call** to reconnect.
+11. In both windows, click **Join call**, then use the microphone and camera buttons. Confirm each participant's tile, mute/camera status, and speaking indicator update in the other window.
+12. Click **Leave call** in one window. Confirm the video party and chat remain connected, then click **Join call** to reconnect.
 
 ---
 
 ## 7. MVP Limitations & Production Considerations
 
-- **Room Storage:** Room documents are stored in MongoDB and empty rooms expire after 24 hours. Live room broadcasts are handled by Socket.IO instances.
-- **Participant Identity:** Identity is tracked via unique participant IDs generated upon room joining and saved in session storage. For production with persistent accounts, OAuth / JWT auth can replace session tokens.
-- **Horizontal Scaling:** Socket.IO broadcasts are local to the Function instance. For reliable room broadcasts across multiple instances, add a shared Socket.IO adapter/pub-sub service and shared presence coordination.
+- **Room Storage:** Room documents are stored in MongoDB and empty rooms expire after 24 hours. Optimistic concurrency reports conflicting room updates so the client can retry.
+- **Participant Identity:** Identity comes from the authenticated Clerk account. Room membership and roles are stored in MongoDB.
+- **Horizontal Scaling:** Set `REDIS_URL` for cross-instance broadcasts and shared room-action limits. HTTP long-polling still needs sticky sessions. On Vercel, set `VITE_SOCKET_TRANSPORTS=websocket` because WebSocket connections are pinned to the function instance that accepted them.
 
 ---
 
@@ -206,9 +208,13 @@ npm test
    - `CLIENT_ORIGIN`: `https://watch-party-nine-pied.vercel.app` (use the actual frontend origin; add other frontend deployment origins as comma-separated values)
    - `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, and `LIVEKIT_URL`: credentials and WebSocket URL from your LiveKit project
 5. Ensure Fluid Compute is enabled for the backend project. The browser connects to Socket.IO with WebSocket transport directly, which avoids polling session IDs being routed between separate Function instances.
+   - Set `VITE_SOCKET_TRANSPORTS=websocket` in the frontend project when using Vercel.
+   - Set `REDIS_URL` in the backend project for shared Socket.IO broadcasts and distributed action limits. Use a private Redis endpoint with TLS and authentication.
 6. Redeploy after changing environment variables.
 
 For a traditional long-running Node host such as Render or Railway, use `npm install` and `npm start` from the `server` directory instead.
+
+For multiple backend instances, configure `REDIS_URL` on every instance and use a Redis service with private networking, TLS, and credentials. The Redis adapter distributes Socket.IO room broadcasts, while account rate limits use Redis counters. Without `REDIS_URL`, both features fall back to per-process behavior for local development. The adapter does not provide sticky sessions for HTTP long-polling. Keep the client on WebSocket transport when the host does not support sticky sessions, or configure sticky sessions before enabling polling fallback. Redis is trusted infrastructure and must not be publicly exposed.
 
 ### Deploy Frontend to Vercel (or Netlify)
 1. Create a new project in Vercel or Netlify.

@@ -3,7 +3,7 @@ import { io } from "socket.io-client";
 import { UserButton, useAuth } from "@clerk/clerk-react";
 import RoomSidebar from "../components/RoomSidebar";
 import RoomPlaybackPanel from "../components/RoomPlaybackPanel";
-import { SOCKET_URL } from "../utils/config";
+import { SOCKET_URL, SOCKET_TRANSPORTS } from "../utils/config";
 import { extractVideoId } from "../utils/youtube";
 
 const LiveCallPanel = lazy(() => import("../components/LiveCallPanel"));
@@ -12,14 +12,17 @@ function Room({ roomId, participant, initialRoom, onLeave }) {
   const { isLoaded, isSignedIn, getToken } = useAuth();
   const socketRef = useRef(null);
   const chatBottomRef = useRef(null);
+  const pendingSeekRef = useRef(null);
 
   const [room, setRoom] = useState(initialRoom);
   const [connected, setConnected] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState("connecting");
   const [command, setCommand] = useState(null);
   const [videoUrl, setVideoUrl] = useState("");
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [activeTab, setActiveTab] = useState("chat"); 
+  const [callOpen, setCallOpen] = useState(false);
   const [chatInput, setChatInput] = useState("");
   const [toasts, setToasts] = useState([]);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -57,15 +60,17 @@ function Room({ roomId, participant, initialRoom, onLeave }) {
           cb({ token: null });
         }
       },
-      reconnectionAttempts: 15,
+      reconnectionAttempts: 8,
       reconnectionDelay: 1000,
-      // Avoid polling sessions across Vercel Function instances; connect directly.
-      transports: ["websocket"],
+      reconnectionDelayMax: 10000,
+      transports: SOCKET_TRANSPORTS,
+      tryAllTransports: true,
     });
     socketRef.current = socket;
 
     socket.on("connect", () => {
       setConnected(true);
+      setConnectionStatus("rejoining");
       socket.emit("join_room", {
         roomId,
         username: participant.username,
@@ -74,7 +79,10 @@ function Room({ roomId, participant, initialRoom, onLeave }) {
 
     socket.on("disconnect", () => {
       setConnected(false);
+      setConnectionStatus("reconnecting");
     });
+
+    socket.io.on("reconnect_failed", () => setConnectionStatus("offline"));
 
     socket.on("connect_error", (err) => {
       console.warn("Socket connection error:", err.message);
@@ -85,6 +93,7 @@ function Room({ roomId, participant, initialRoom, onLeave }) {
 
     socket.on("room_joined", (syncedRoom) => {
       setRoom(syncedRoom);
+      setConnectionStatus("connected");
     });
 
     socket.on("room_updated", (updatedRoom) => {
@@ -264,12 +273,24 @@ function Room({ roomId, participant, initialRoom, onLeave }) {
 
   // Handle Seek slider change
   function handleSeekChange(newTime) {
+    if (newTime === null) {
+      pendingSeekRef.current = null;
+      return;
+    }
     const time = Number(newTime);
     setCurrentTime(time);
+    pendingSeekRef.current = time;
+  }
 
-    if (canControl) {
-      socketRef.current?.emit("seek", { currentTime: time });
+  function handleSeekCommit() {
+    const time = pendingSeekRef.current;
+    pendingSeekRef.current = null;
+    if (time === null || time === undefined || !canControl) return;
+    if (!socketRef.current?.connected) {
+      addToast("Reconnecting. Your seek was not sent.", "error");
+      return;
     }
+    socketRef.current.emit("seek", { currentTime: time });
   }
 
   // Submit seek request for Participant
@@ -364,11 +385,31 @@ function Room({ roomId, participant, initialRoom, onLeave }) {
 
           <div className="status-pill">
             <span
-              className={`status-dot ${
-                connected ? "status-connected" : "status-connecting"
-              }`}
+              className={`status-dot ${connectionStatus === "connected" ? "status-connected" : connectionStatus === "offline" ? "status-offline" : "status-connecting"}`}
             />
-            <span>{connected ? "Connected" : "Connecting..."}</span>
+            <span>
+              {connectionStatus === "connected"
+                ? "Connected"
+                : connectionStatus === "rejoining"
+                  ? "Rejoining..."
+                  : connectionStatus === "offline"
+                    ? "Offline"
+                    : connectionStatus === "reconnecting"
+                      ? "Reconnecting..."
+                      : "Connecting..."}
+            </span>
+            {connectionStatus === "offline" && (
+              <button
+                type="button"
+                className="connection-retry"
+                onClick={() => {
+                  setConnectionStatus("connecting");
+                  socketRef.current?.connect();
+                }}
+              >
+                Retry
+              </button>
+            )}
           </div>
         </div>
 
@@ -407,11 +448,27 @@ function Room({ roomId, participant, initialRoom, onLeave }) {
             onPlay={handlePlayClick}
             onPause={handlePauseClick}
             onSeekChange={handleSeekChange}
+            onSeekCommit={handleSeekCommit}
             formatTime={formatTime}
           />
-          <Suspense fallback={<div className="live-call-card call-empty-state">Loading call controls…</div>}>
-            <LiveCallPanel key={roomId} roomId={roomId} getToken={getToken} />
-          </Suspense>
+          {callOpen ? (
+            <>
+              <div className="call-panel-actions">
+                <button className="btn-secondary" onClick={() => setCallOpen(false)}>Leave call</button>
+              </div>
+              <Suspense fallback={<div className="live-call-card call-empty-state">Loading call controls…</div>}>
+                <LiveCallPanel key={roomId} roomId={roomId} getToken={getToken} />
+              </Suspense>
+            </>
+          ) : (
+            <section className="live-call-card call-launch-card" aria-label="Room audio and video">
+              <div>
+                <h2>Room audio &amp; video</h2>
+                <p>Join the optional call when you are ready. Your camera and microphone start off.</p>
+              </div>
+              <button className="btn-primary" onClick={() => setCallOpen(true)}>Join call</button>
+            </section>
+          )}
         </div>
 
         <RoomSidebar

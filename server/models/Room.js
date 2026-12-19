@@ -15,6 +15,7 @@ const ParticipantSchema = new mongoose.Schema(
     },
     socketId: { type: String, default: null },
     connected: { type: Boolean, default: false },
+    connectionVersion: { type: Number, default: 0 },
     joinedAt: { type: Number, default: () => Date.now() },
   },
   { _id: false }
@@ -83,12 +84,12 @@ const RoomSchema = new mongoose.Schema(
     // TTL: auto-delete empty rooms after 24 hours of inactivity
     lastActivityAt: { type: Date, default: Date.now, expires: "24h" },
   },
-  { timestamps: true }
+  { timestamps: true, optimisticConcurrency: true }
 );
 
 // Keep messages capped at 100 on save
 RoomSchema.pre("save", function () {
-  if (this.messages.length > 100) {
+  if (this.isSelected("messages") && this.messages?.length > 100) {
     this.messages = this.messages.slice(-100);
   }
 });

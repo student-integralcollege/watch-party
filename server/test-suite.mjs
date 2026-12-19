@@ -62,7 +62,7 @@ async function runTests() {
     });
     const createData = await createRes.json();
     assert(createData.success === true, "Room creation succeeds");
-    assert(createData.room.roomId.length === 8, "Room ID is 8 characters long");
+    assert(createData.room.roomId.length === 24, "New room IDs contain 96 bits of randomness");
     assert(createData.participant.role === "host", "Room creator is assigned host role");
 
     const roomId = createData.room.roomId;

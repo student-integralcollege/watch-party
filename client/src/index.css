@@ -378,6 +378,21 @@ body {
   box-shadow: 0 0 6px #f59e0b;
 }
 
+.status-offline {
+  background: #ef4444;
+  box-shadow: 0 0 6px #ef4444;
+}
+
+.connection-retry {
+  border: 0;
+  border-radius: 999px;
+  padding: 2px 8px;
+  color: #fff;
+  background: #7c3aed;
+  font: inherit;
+  cursor: pointer;
+}
+
 /* Main Room Layout */
 .room-grid {
   display: grid;
@@ -1045,6 +1060,27 @@ body {
   border-radius: 16px;
 }
 
+.call-launch-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.call-launch-card h2,
+.call-launch-card p {
+  margin-top: 0;
+}
+
+.call-launch-card p {
+  margin-bottom: 0;
+}
+
+.call-panel-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
 .live-call-heading,
 .live-call-toolbar,
 .call-controls,
@@ -1231,6 +1267,11 @@ body {
 @media (max-width: 480px) {
   .live-call-card {
     padding: 14px;
+  }
+
+  .call-launch-card {
+    align-items: flex-start;
+    flex-direction: column;
   }
 
   .call-participant-grid {

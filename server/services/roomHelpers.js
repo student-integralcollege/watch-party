@@ -32,8 +32,8 @@ export function createRoomHelpers({ Room, io }) {
     };
   }
 
-  async function broadcastRoom(roomId) {
-    const room = await Room.findOne({ roomId });
+  async function broadcastRoom(roomId, roomSnapshot = null) {
+    const room = roomSnapshot || await Room.findOne({ roomId });
     if (room) {
       io.to(roomId).emit("room_updated", getSanitizedRoom(room));
     }
@@ -112,7 +112,7 @@ export function createRoomHelpers({ Room, io }) {
 
     room.lastActivityAt = new Date();
     await room.save();
-    await broadcastRoom(room.roomId);
+    await broadcastRoom(room.roomId, room);
   }
 
   return {

@@ -1,9 +1,11 @@
-import { randomUUID } from "crypto";
+import { randomBytes, randomUUID } from "crypto";
 
 export function registerRoomRoutes(app, {
   io,
   Room,
   requireClerkAuth,
+  createRoomRateLimit,
+  joinRoomRateLimit,
   getClerkUserProfile,
   getSanitizedRoom,
   isLiveKitConfigured,
@@ -21,9 +23,12 @@ export function registerRoomRoutes(app, {
   // ─── REST: CREATE ROOM ────────────────────────────────────────────────────────
 
   // Express 5 automatically forwards async errors — no try/catch needed.
-  app.post("/api/rooms", requireClerkAuth, async (req, res) => {
+  app.post("/api/rooms", requireClerkAuth, createRoomRateLimit, async (req, res) => {
     const userId = req.clerkUserId;
-    const requestedUsername = req.body.username?.trim();
+    const requestedUsername = typeof req.body.username === "string" ? req.body.username.trim() : "";
+    if (requestedUsername.length > 40) {
+      return res.status(400).json({ success: false, message: "Display names must be 40 characters or fewer." });
+    }
     const profile = await getClerkUserProfile(userId, requestedUsername);
     const username = profile.username;
 
@@ -33,7 +38,7 @@ export function registerRoomRoutes(app, {
 
     let roomId;
     do {
-      roomId = randomUUID().replace(/-/g, "").slice(0, 8).toLowerCase();
+      roomId = randomBytes(12).toString("hex");
     } while (await Room.exists({ roomId }));
 
     const host = {
@@ -83,10 +88,16 @@ export function registerRoomRoutes(app, {
 
   // ─── REST: JOIN ROOM ──────────────────────────────────────────────────────────
 
-  app.post("/api/rooms/:roomId/join", requireClerkAuth, async (req, res) => {
+  app.post("/api/rooms/:roomId/join", requireClerkAuth, joinRoomRateLimit, async (req, res) => {
     const userId = req.clerkUserId;
     const roomId = req.params.roomId?.toLowerCase().trim();
-    const requestedUsername = req.body.username?.trim();
+    if (!/^(?:[a-f0-9]{8}|[a-f0-9]{24})$/.test(roomId || "")) {
+      return res.status(400).json({ success: false, message: "Invalid room code." });
+    }
+    const requestedUsername = typeof req.body.username === "string" ? req.body.username.trim() : "";
+    if (requestedUsername.length > 40) {
+      return res.status(400).json({ success: false, message: "Display names must be 40 characters or fewer." });
+    }
     const profile = await getClerkUserProfile(userId, requestedUsername);
     const username = profile.username;
 
@@ -118,6 +129,9 @@ export function registerRoomRoutes(app, {
     }
 
     if (!participant) {
+      if (room.participants.length >= 50) {
+        return res.status(409).json({ success: false, message: "This room has reached its participant limit." });
+      }
       participant = {
         id: userId,
         clerkUserId: userId,
@@ -157,12 +171,18 @@ export function registerRoomRoutes(app, {
     if (!room) {
       return res.status(404).json({ success: false, message: "Room not found" });
     }
+    const participant = room.participants.find(
+      (member) => member.id === req.clerkUserId || member.clerkUserId === req.clerkUserId
+    );
+    if (!participant || room.kickedParticipantIds.includes(req.clerkUserId)) {
+      return res.status(403).json({ success: false, message: "Join this room to view its details." });
+    }
     res.json({ success: true, room: getSanitizedRoom(room) });
   });
 
   app.post("/api/rooms/:roomId/livekit-token", requireClerkAuth, async (req, res) => {
     const roomId = req.params.roomId?.trim().toLowerCase();
-    if (!/^[a-z0-9_-]{8}$/.test(roomId || "")) {
+    if (!/^(?:[a-f0-9]{8}|[a-f0-9]{24})$/.test(roomId || "")) {
       return res.status(400).json({ success: false, message: "Invalid room code." });
     }
 
